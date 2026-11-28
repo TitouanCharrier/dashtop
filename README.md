@@ -32,6 +32,7 @@ L'app n'est pas dans les paquets : elle se lance depuis le dépôt.
 
 ```bash
 nix develop          # puis : cargo run, cargo run -- --json, cargo nextest run
+nix build .#dashtop  # ./result/bin/dashtop ; .#packages.x86_64-linux.dashtop-musl = binaire statique
 just run             # cargo run
 just stylix nord     # palette Stylix (base16) sans NixOS, et dashtop la lit
 ```
@@ -133,22 +134,32 @@ les autres cartes gardent les dernières lignes déjà lues.
 
 ## NixOS
 
+Le module n'existe pas dans nixpkgs : il vient du flake. Tester sans installer : `nix run .#dashtop`.
+
 ```nix
-{ inputs, config, ... }:
+# flake.nix de la machine
+inputs.dashtop.url = "github:titouan/dashtop";   # ou "git+file:///chemin/vers/dashtop" (arbre propre)
+
+# configuration
+{ inputs, config, lib, ... }:
 {
   imports = [ inputs.dashtop.nixosModules.default ];
   services.dashtop = {
     enable = true;                              # service d'export JSON + user/group
-    package = inputs.dashtop.packages.x86_64-linux.dashtop;
+    package = inputs.dashtop.packages.x86_64-linux.dashtop;   # OBLIGATOIRE : pkgs.dashtop n'existe pas
     interval = 30;
     logFile = "/var/lib/dashtop/snapshots.jsonl";
     stylix = true;                              # palette Stylix comme thème (défaut : false)
   };
+  # Logs du journal + socket Docker : les deux portes qui amputent l'affichage sans ces groupes.
+  users.users.titouan.extraGroups = [ "systemd-journal" ]
+    ++ lib.optional config.virtualisation.docker.enable "docker";
 }
 ```
 
 Le module crée l'utilisateur `dashtop` (groupes `dashtop`, `systemd-journal`, `docker`) et un service
-qui écrit un échantillon `--json` par intervalle. Le TUI lui-même se lance à la main.
+qui écrit un échantillon `--json` par intervalle. Le TUI lui-même se lance à la main, le module met le
+binaire dans `environment.systemPackages` dès que `enable` ou `stylix` est vrai.
 
 ### Thème Stylix
 
@@ -161,8 +172,8 @@ qui écrit un échantillon `--json` par intervalle. Le TUI lui-même se lance à
   stylix.base16Scheme = "${pkgs.base16-schemes}/share/themes/gruvbox-dark-hard.yaml";
 
   services.dashtop = {
-    enable = true;        # le service d'export : optionnel pour le thème
-    stylix = true;        # suffit à lui seul pour thémer le TUI
+    stylix = true;        # suffit à lui seul pour thémer le TUI, pas besoin du service d'export
+    package = inputs.dashtop.packages.x86_64-linux.dashtop;   # stylix met le binaire dans le PATH
   };
 }
 ```
