@@ -278,6 +278,7 @@ impl App {
     pub fn clear_pins(&mut self) {
         self.pinned.clear();
         self.selected = 0;
+        self.pin_notice.clear();
         self.sync_home_logs();
     }
 
@@ -287,6 +288,7 @@ impl App {
         self.home = !self.home;
         self.close_logs();
         self.selected = 0;
+        self.pin_notice.clear();
         self.clamp();
         self.sync_home_logs();
     }
