@@ -120,13 +120,17 @@ pub async fn run(
             // Le statut est lu après l'échantillon : c'est là qu'une source se déclare dégradée.
             let status = timeout.unwrap_or_else(|| sources[i].status());
             statuses.push((sources[i].name(), status));
+            // Borné par source avant la fusion, sur le tri en cours : un gros parc ne grossit pas
+            // la fusion au-delà de `limit` entités par source.
+            sort_entities(&mut part, sort);
+            part.truncate(limit);
             entities.append(&mut part);
         }
 
+        // `shortcut: limit borne la liste triée de toutes sources confondues ; à 0 % CPU le tri
+        // se départage par nom, la liste coupée est donc la fin de l'ordre alphabétique`.
         apply_cpu_delta(&mut entities, &mut rates, Instant::now());
         sort_entities(&mut entities, sort);
-        // `shortcut: limit borne la liste triée de toutes sources confondues ; un parc très
-        // dominé par les containers peut laisser l'onglet Services court, à trier par onglet si ça gêne`.
         entities.truncate(limit);
 
         if !fresh.is_empty() {

@@ -41,7 +41,9 @@ fn default_interval() -> f64 {
     1.0
 }
 fn default_limit() -> usize {
-    40
+    // Assez haut pour la liste complète d'un desktop (services + containers) : sous ce seuil, une
+    // source à beaucoup d'entités évince l'autre du rendu, trié par CPU.
+    200
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

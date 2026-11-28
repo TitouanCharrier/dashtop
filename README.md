@@ -67,7 +67,7 @@ jamais un refus de démarrer.
 interval = 1.0
 theme = "catppuccin-mocha"      # voir la liste ci-dessous, ou un nom de [themes]
 sort = "cpu"                    # cpu | ram | name | uptime | status | restarts
-limit = 40                      # lignes rendues, toutes sources confondues
+limit = 200                      # lignes rendues, toutes sources confondues
 icons = false                   # glyphes Nerd Font dans l'en-tête, repli ASCII par défaut
 
 # Thèmes livrés, les palettes de bashtop : catppuccin-mocha (défaut), default_black, flat-remix,

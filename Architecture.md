@@ -107,7 +107,9 @@ tokio::main
 - Historique des séries (sparklines) : anneau de 300 points **par entité dans `App`**
   (`App.series`), pas dans la source. Les entités qui disparaissent sont purgées.
 - Bornes de rendu : tri + `limit` avant de dessiner (un serveur à 300 containers ne dessine pas
-  300 graphes).
+  300 graphes). `limit` est aussi appliqué **par source** avant la fusion, pour qu'un gros parc
+  ne grossisse pas la fusion ; à 0 % CPU le tri se départage par nom, donc une source très
+  fournie peut occuper toute la liste : c'est le `limit` de la config qui la dégage (défaut 200).
 
 ## UI
 
@@ -152,7 +154,7 @@ Tab / Shift-Tab : onglets  Services · Containers · Incidents · Logs
 interval = 1.0
 theme = "catppuccin-mocha"
 sort = "cpu"
-limit = 40
+limit = 200
 icons = false                 # glyphes Nerd Font dans l'en-tête ; repli ASCII par défaut
 
 [sources]
