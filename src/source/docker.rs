@@ -239,6 +239,8 @@ fn incident(ev: &EventMessage, source: &'static str) -> Option<Entity> {
             finished: None,
         }),
         pids: 0,
+        net_bytes: None,
+        write_bytes: None,
         labels: vec![format!("événement {action}")],
         source,
     })
@@ -278,6 +280,30 @@ fn uptime(created: Option<i64>, running: bool) -> Option<Duration> {
     let created = created.filter(|c| *c > 0)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
     Some(Duration::from_secs(now.saturating_sub(created) as u64))
+}
+
+/// Réseau cumulatif (rx + tx, toutes interfaces) et écriture disque cumulative du container.
+/// L'API les donne dans `stats` ; le cgroup donne l'écriture, et jamais le réseau.
+fn net_bytes(api: Option<&Stats>) -> Option<u64> {
+    let nets = api?.networks.as_ref()?;
+    let mut total = 0u64;
+    for n in nets.values() {
+        total += n.rx_bytes + n.tx_bytes;
+    }
+    Some(total)
+}
+
+fn write_bytes(api: Option<&Stats>) -> Option<u64> {
+    let entries = api?
+        .blkio_stats
+        .io_service_bytes_recursive
+        .as_ref()?
+        .clone();
+    let mut total = 0u64;
+    for e in entries.iter().filter(|e| e.op == "Write") {
+        total += e.value;
+    }
+    Some(total)
 }
 
 /// Ligne du dashboard à partir des réponses de l'API, figées en fixture dans les tests.
@@ -325,6 +351,10 @@ pub fn entity(
             .map(|s| s.pids)
             .or_else(|| api.and_then(|s| s.pids_stats.current).map(|p| p as u32))
             .unwrap_or(0),
+        net_bytes: net_bytes(api).or_else(|| cgroup.map(|_| 0)),
+        write_bytes: cgroup
+            .and_then(|s| s.write_bytes)
+            .or_else(|| write_bytes(api)),
         labels: {
             let mut keys: Vec<String> = summary
                 .labels
@@ -400,6 +430,7 @@ mod tests {
                 mem_bytes: 123_456_789,
                 cpu_usage_usec: 9_876_543,
                 pids: 7,
+                write_bytes: None,
             }),
             None,
         );

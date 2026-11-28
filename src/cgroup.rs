@@ -12,6 +12,8 @@ pub struct CgroupStats {
     /// Compteur cumulatif : le % CPU se calcule par delta dans le collecteur.
     pub cpu_usage_usec: u64,
     pub pids: u32,
+    /// Octets écrits cumulatifs (`io.stat` / `/proc/<pid>/io`). `None` : controller blkio désactivé.
+    pub write_bytes: Option<u64>,
 }
 
 /// `/sys/fs/cgroup/cgroup.controllers` n'existe qu'en hiérarchie unifiée (v2).
@@ -92,21 +94,42 @@ fn parse_usage_usec(text: &str) -> Option<u64> {
     })
 }
 
+/// `io.stat` : somme des `wbytes=` de toutes les lignes (tous les périphériques du cgroup).
+pub fn parse_wbytes(text: &str) -> Option<u64> {
+    let mut total = 0u64;
+    let mut found = false;
+    for line in text.lines() {
+        for field in line.split_whitespace() {
+            if let Some(v) = field.strip_prefix("wbytes=") {
+                if let Ok(n) = v.parse::<u64>() {
+                    total += n;
+                    found = true;
+                }
+            }
+        }
+    }
+    found.then_some(total)
+}
+
 fn read_number(path: &Path) -> Option<u64> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-/// Lit `memory.current`, `cpu.stat`, `pids.current`. `None` si le cgroup est incomplet
+/// Lit `memory.current`, `cpu.stat`, `pids.current`, `io.stat`. `None` si le cgroup est incomplet
 /// (cgroup de très création, unités en cours d'arrêt).
 pub fn read_stats(dir: &Path) -> Option<CgroupStats> {
     let mem_bytes = read_number(&dir.join("memory.current"))?;
     let cpu_usage_usec = parse_usage_usec(&std::fs::read_to_string(dir.join("cpu.stat")).ok()?)?;
     // pids.current peut manquer (controller pids désactivé) : 0 est un résultat valide.
     let pids = read_number(&dir.join("pids.current")).unwrap_or(0);
+    let write_bytes = std::fs::read_to_string(dir.join("io.stat"))
+        .ok()
+        .and_then(|t| parse_wbytes(&t));
     Some(CgroupStats {
         mem_bytes,
         cpu_usage_usec,
         pids: pids as u32,
+        write_bytes,
     })
 }
 
@@ -132,10 +155,30 @@ pub fn proc_stats(proc_root: &Path, pid: u32) -> Option<CgroupStats> {
         .and_then(|rest| rest.split_whitespace().next())
         .and_then(|v| v.parse::<u64>().ok())?;
     let ticks = parse_ticks(&std::fs::read_to_string(dir.join("stat")).ok()?)?;
+    // `write_bytes` + `cancelled_write_bytes` : l'annulé compte pour moins d'écriture.
+    let io = std::fs::read_to_string(dir.join("io")).ok();
+    let write_bytes = io.as_deref().and_then(|text| {
+        let mut write = 0u64;
+        let mut cancelled = 0u64;
+        let mut found = false;
+        for line in text.lines() {
+            let mut it = line.split_whitespace();
+            match (it.next(), it.next()) {
+                (Some("write_bytes"), Some(v)) => {
+                    write = v.parse().unwrap_or(0);
+                    found = true;
+                }
+                (Some("cancelled_write_bytes"), Some(v)) => cancelled = v.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+        found.then_some(write.saturating_sub(cancelled))
+    });
     Some(CgroupStats {
         mem_bytes: rss_kb * 1024,
         cpu_usage_usec: ticks * TICK_USEC,
         pids: 1,
+        write_bytes,
     })
 }
 

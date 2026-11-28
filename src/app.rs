@@ -8,6 +8,8 @@ use crate::source::{sort_entities, Entity, Kind, SourceStatus, Status};
 use crate::ui::theme::{self, Theme};
 
 pub const SERIES_LEN: usize = 300;
+/// Cartes épinglées sur l'écran d'accueil : au-delà, l'écran ne tient plus en 2 colonnes.
+pub const PINS_MAX: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -74,8 +76,21 @@ pub struct App {
     pub log_lines: Vec<String>,
     /// Raison affichée quand la lecture échoue : jamais un panic, jamais une liste vide muette.
     pub log_error: Option<String>,
-    /// Série (cpu %, octets RAM) par unité, anneau de `SERIES_LEN` points : le graphe de la sélection.
-    pub series: HashMap<String, VecDeque<(f64, u64)>>,
+    /// Série par entité : [cpu %, octets RAM, réseau octets/s, écriture disque octets/s], anneau
+    /// de `SERIES_LEN` points : ce que dessinent le graphe de la sélection et les cartes épinglées.
+    pub series: HashMap<String, VecDeque<[f64; 4]>>,
+    /// Compteurs cumulatifs (réseau, écriture) du dernier échantillon : les octets/s en sont la delta.
+    pub counters: HashMap<String, (u64, u64)>,
+    /// Écart entre deux échantillons : la base de temps des octets/s.
+    pub since: Option<std::time::Instant>,
+    /// Écran d'accueil : les cartes épinglées, `h`. La liste est l'autre vue.
+    pub home: bool,
+    /// Entités épinglées, dans l'ordre d'épinglage (`f` puis `Entrée`).
+    pub pinned: Vec<String>,
+    /// Zone de recherche ouverte (`f`).
+    pub picker: bool,
+    /// Refus d'épinglage affiché à l'écran : « 8 cartes maximum », jamais un épinglage muet.
+    pub pin_notice: String,
     /// `t` vient d'être pressé : le sélecteur affiche les thèmes disponibles.
     pub theme_notice: bool,
     /// Glyphes Nerd Font dans l'en-tête (config `icons`), repli ASCII par défaut.
@@ -111,6 +126,12 @@ impl App {
             log_lines: Vec::new(),
             log_error: None,
             series: HashMap::new(),
+            counters: HashMap::new(),
+            since: None,
+            home: false,
+            pinned: Vec::new(),
+            picker: false,
+            pin_notice: String::new(),
             theme_notice: false,
             icons: false,
             history: VecDeque::with_capacity(SERIES_LEN),
@@ -140,30 +161,61 @@ impl App {
             self.history.pop_front();
         }
         self.history.push_back(totals);
-        self.push_series();
+        // Base de temps des octets/s : l'écart entre deux échantillons, borné pour le premier tick.
+        let dt = self
+            .since
+            .map(|t| snap.taken.duration_since(t).as_secs_f64())
+            .unwrap_or(0.0)
+            .max(0.05);
+        self.since = Some(snap.taken);
+        self.push_series(dt);
         self.clamp();
     }
 
-    /// Anneau CPU/RAM par entité, ce que dessine le graphe de la sélection.
+    /// Anneau CPU/RAM/réseau/écriture par entité, ce que dessinent le graphe et les cartes.
+    /// Les octets/s viennent des compteurs cumulatifs de la source, sur l'écart entre deux
+    /// échantillons ; une source sans compteur donne 0, jamais une valeur inventée.
     /// `shortcut: seules les entités collectées (borne `limit`) ont une série ; 40 entités =
-    /// ~200 ko. À borner par nom si le `limit` devient inutilement grand`.
-    fn push_series(&mut self) {
+    /// ~400 ko. À borner par nom si le `limit` devient inutilement grand`.
+    fn push_series(&mut self, dt: f64) {
         for e in &self.entities {
+            let prev = self.counters.get(&e.name).copied();
+            let net = e.net_bytes.unwrap_or(0);
+            let write = e.write_bytes.unwrap_or(0);
+            let (net_rate, write_rate) = match prev {
+                Some((p_net, p_write)) => (
+                    net.saturating_sub(p_net) as f64 / dt,
+                    write.saturating_sub(p_write) as f64 / dt,
+                ),
+                // Premier échantillon de l'entité : le taux n'existe pas encore.
+                None => (0.0, 0.0),
+            };
+            self.counters.insert(e.name.clone(), (net, write));
             let ring = self.series.entry(e.name.clone()).or_default();
             if ring.len() == SERIES_LEN {
                 ring.pop_front();
             }
-            ring.push_back((e.cpu_pct, e.mem_bytes));
+            ring.push_back([e.cpu_pct, e.mem_bytes as f64, net_rate, write_rate]);
         }
         // Les entités supprimées ne laissent pas traîner 300 points.
         if self.series.len() > self.entities.len() + 128 {
             let live: HashSet<&str> = self.entities.iter().map(|e| e.name.as_str()).collect();
             self.series.retain(|name, _| live.contains(name.as_str()));
+            self.counters.retain(|name, _| live.contains(name.as_str()));
         }
     }
 
-    /// Lignes affichées pour l'onglet courant, dans l'ordre du tri en cours.
+    /// Lignes affichées pour l'écran courant, dans l'ordre du tri en cours.
+    /// Accueil (`h`) : les cartes épinglées, dans l'ordre d'épinglage. Une entité épinglée qui a
+    /// disparu de la collecte disparaît de l'accueil, son épinglage revient si elle revient.
     pub fn rows(&self) -> Vec<usize> {
+        if self.home {
+            return self
+                .pinned
+                .iter()
+                .filter_map(|name| self.entities.iter().position(|e| &e.name == name))
+                .collect();
+        }
         let needle = self.filter.to_lowercase();
         self.entities
             .iter()
@@ -178,6 +230,94 @@ impl App {
             .filter(|(_, e)| needle.is_empty() || e.name.to_lowercase().contains(&needle))
             .map(|(i, _)| i)
             .collect()
+    }
+
+    /// Lignes de la zone de recherche : tous les services et containers actifs, filtre compris.
+    pub fn picker_rows(&self) -> Vec<usize> {
+        let needle = self.filter.to_lowercase();
+        self.entities
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| needle.is_empty() || e.name.to_lowercase().contains(&needle))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub fn picker_current(&self) -> Option<&Entity> {
+        self.picker_rows()
+            .into_iter()
+            .nth(self.selected)
+            .map(|i| &self.entities[i])
+    }
+
+    /// `Entrée` dans la zone de recherche : épingle ou désépingle la ligne courante.
+    pub fn toggle_pin(&mut self) {
+        let Some(name) = self.picker_current().map(|e| e.name.clone()) else {
+            return;
+        };
+        match self.pinned.iter().position(|p| *p == name) {
+            Some(i) => {
+                self.pinned.remove(i);
+            }
+            None if self.pinned.len() < PINS_MAX => {
+                self.pinned.push(name);
+            }
+            // Au-delà de la borne, un épinglage de plus ne fait pas déborder l'écran : il est refusé.
+            None => self.pin_notice = format!("{name} : {PINS_MAX} cartes maximum"),
+        }
+    }
+    /// `a` dans la zone de recherche : épingle tout ce que le filtre laisse voir.
+    pub fn pin_rows(&mut self) {
+        let names: Vec<String> = self
+            .picker_rows()
+            .into_iter()
+            .map(|i| self.entities[i].name.clone())
+            .collect();
+        for name in names {
+            if self.pinned.len() == PINS_MAX {
+                self.pin_notice = format!("{PINS_MAX} cartes maximum");
+                break;
+            }
+            if !self.pinned.contains(&name) {
+                self.pinned.push(name);
+            }
+        }
+    }
+
+    /// `d` : accueil vide (les épinglages sont dans la mémoire du processus, pas dans la config).
+    pub fn clear_pins(&mut self) {
+        self.pinned.clear();
+        self.selected = 0;
+    }
+
+    /// `h` : bascule accueil / liste. La zone de recherche se ferme avec l'écran.
+    pub fn toggle_home(&mut self) {
+        self.picker = false;
+        self.home = !self.home;
+        self.close_logs();
+        self.selected = 0;
+        self.clamp();
+    }
+
+    /// Un épinglage dont l'entité est partie : la carte disparaît, l'épinglage reste (le container
+    /// redémarré retrouve sa carte) : `rows` recompose l'accueil à chaque échantillon.
+
+    /// Déplacement dans la zone de recherche (la sélection est partagée avec la liste).
+    pub fn move_picker(&mut self, delta: isize) {
+        let len = self.picker_rows().len() as isize;
+        if len == 0 {
+            self.selected = 0;
+            return;
+        }
+        self.selected = (self.selected as isize + delta).clamp(0, len - 1) as usize;
+    }
+
+    pub fn jump_picker(&mut self, top: bool) {
+        self.selected = if top {
+            0
+        } else {
+            self.picker_rows().len().saturating_sub(1)
+        };
     }
 
     pub fn current(&self) -> Option<&Entity> {
@@ -295,7 +435,11 @@ impl App {
     }
 
     fn clamp(&mut self) {
-        let len = self.rows().len();
+        let len = if self.picker {
+            self.picker_rows().len()
+        } else {
+            self.rows().len()
+        };
         if self.selected >= len {
             self.selected = len.saturating_sub(1);
         }
@@ -317,6 +461,8 @@ mod tests {
             cpu_pct: 1.0,
             cpu_usage_usec: 0,
             mem_bytes: 1024,
+            net_bytes: None,
+            write_bytes: None,
             uptime: None,
             restarts: 0,
             exit: None,
@@ -417,7 +563,7 @@ mod tests {
         }
         let ring = app.series.get("a").expect("série de a");
         assert_eq!(ring.len(), SERIES_LEN);
-        assert_eq!(ring.back(), Some(&(1.0, 1024)));
+        assert_eq!(ring.back(), Some(&[1.0, 1024.0, 0.0, 0.0]));
 
         // 130 entités successives : le seuil de purge déclenche, `a` n'est plus collectée.
         for i in 0..130 {

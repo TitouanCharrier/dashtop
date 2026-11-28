@@ -265,6 +265,9 @@ pub fn entity(unit: &str, p: &UnitProps, stats: Option<CgroupStats>) -> Entity {
         restarts: p.n_restarts,
         exit,
         pids: stats.map(|s| s.pids).unwrap_or(0),
+        // Le réseau n'est pas par service (le cgroup n'a pas de compteur réseau) : rien d'inventé.
+        net_bytes: None,
+        write_bytes: stats.and_then(|s| s.write_bytes),
         labels: if p.description.is_empty() {
             Vec::new()
         } else {
@@ -316,6 +319,7 @@ mod tests {
                 mem_bytes: 36_700_160,
                 cpu_usage_usec: 4_812_300,
                 pids: 4,
+                write_bytes: None,
             }),
         );
         assert_eq!(e.kind, Kind::Service);

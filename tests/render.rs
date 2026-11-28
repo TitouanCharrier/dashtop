@@ -45,6 +45,8 @@ fn snapshot() -> Snapshot {
             cpu_pct: 12.5,
             cpu_usage_usec: 4_812_300,
             mem_bytes: 36_700_160,
+            net_bytes: None,
+            write_bytes: None,
             uptime: Some(Duration::from_secs(7_200)),
             restarts: 1,
             exit: None,
@@ -158,6 +160,8 @@ fn toutes_les_cles_de_v0_tombent() {
         cpu_pct: 4.0,
         cpu_usage_usec: 10,
         mem_bytes: 2048,
+        net_bytes: None,
+        write_bytes: None,
         uptime: Some(Duration::from_secs(60)),
         restarts: 0,
         exit: None,
@@ -327,6 +331,8 @@ fn service(name: &str, cpu: f64) -> Entity {
         cpu_pct: cpu,
         cpu_usage_usec: 0,
         mem_bytes: 36_700_160,
+        net_bytes: None,
+        write_bytes: None,
         uptime: Some(Duration::from_secs(7_200)),
         restarts: 1,
         exit: None,
@@ -379,7 +385,7 @@ fn rendu_stable_en_80x24_et_200x50() {
     app.series.insert(
         "nginx.service".into(),
         (0..120)
-            .map(|i| (i as f64 % 40.0, i as u64 * 1024))
+            .map(|i| [i as f64 % 40.0, i as f64 * 1024.0, i as f64, i as f64 * 2.0])
             .collect(),
     );
     app.warnings = vec![("nginx.service".into(), "worker exited".into())];

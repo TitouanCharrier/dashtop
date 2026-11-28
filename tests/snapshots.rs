@@ -18,6 +18,8 @@ fn entity(kind: Kind, name: &str, status: Status) -> Entity {
         cpu_pct: 12.5,
         cpu_usage_usec: 0,
         mem_bytes: 36_700_160,
+        net_bytes: None,
+        write_bytes: None,
         uptime: Some(Duration::from_secs(7_200)),
         restarts: 1,
         exit: None,

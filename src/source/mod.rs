@@ -48,6 +48,10 @@ pub struct Entity {
     /// (stats Docker) ou n'a pas de compteur.
     pub cpu_usage_usec: u64,
     pub mem_bytes: u64,
+    /// Compteurs cumulatifs réseau (rx + tx) et écriture disque. `None` = la source n'a pas ce
+    /// compteur (le réseau n'existe pas par service systemd) : rien d'inventé à l'écran.
+    pub net_bytes: Option<u64>,
+    pub write_bytes: Option<u64>,
     pub uptime: Option<Duration>,
     pub restarts: u32,
     pub exit: Option<ExitInfo>,
@@ -166,6 +170,8 @@ mod tests {
             cpu_pct: cpu,
             cpu_usage_usec: 0,
             mem_bytes: mem,
+            net_bytes: None,
+            write_bytes: None,
             uptime: None,
             restarts: 0,
             exit: None,

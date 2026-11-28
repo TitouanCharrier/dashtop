@@ -189,6 +189,8 @@ mod tests {
             cpu_pct: 0.0,
             cpu_usage_usec: usage_usec,
             mem_bytes: 1024,
+            net_bytes: None,
+            write_bytes: None,
             uptime: None,
             restarts: 0,
             exit: None,

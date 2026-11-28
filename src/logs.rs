@@ -327,6 +327,8 @@ mod tests {
             cpu_pct: 0.0,
             cpu_usage_usec: 0,
             mem_bytes: 0,
+            net_bytes: None,
+            write_bytes: None,
             uptime: None,
             restarts: 0,
             exit: None,

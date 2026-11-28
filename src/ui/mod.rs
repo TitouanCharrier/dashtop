@@ -474,10 +474,10 @@ fn render_graph(frame: &mut Frame, area: Rect, app: &App) {
         ]),
     };
     let cpu: Vec<f64> = ring
-        .map(|r| r.iter().map(|p| p.0).collect())
+        .map(|r| r.iter().map(|p| p[0]).collect())
         .unwrap_or_default();
     let ram: Vec<f64> = ring
-        .map(|r| r.iter().map(|p| p.1 as f64).collect())
+        .map(|r| r.iter().map(|p| p[1]).collect())
         .unwrap_or_default();
     frame.render_widget(
         Paragraph::new(vec![row("cpu", &cpu), row("ram", &ram)]).block(
@@ -775,6 +775,8 @@ mod tests {
             cpu_pct: cpu,
             cpu_usage_usec: 0,
             mem_bytes: mem,
+            net_bytes: None,
+            write_bytes: None,
             uptime: Some(Duration::from_secs(7_200)),
             restarts: 2,
             exit: None,
@@ -841,7 +843,9 @@ mod tests {
         app.entities = vec![service("nginx.service", 42.0, 1024, Status::Running)];
         app.series.insert(
             "nginx.service".into(),
-            (0..80).map(|i| (i as f64, i as u64 * 1024)).collect(),
+            (0..80)
+                .map(|i| [i as f64, i as f64 * 1024.0, 0.0, 0.0])
+                .collect(),
         );
 
         let s = screen(&app, 100, 24);
