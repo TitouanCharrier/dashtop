@@ -1,17 +1,19 @@
 //! Source systemd : propriétés des unités via D-Bus (`zbus`), stats via cgroup.
 //!
-//! Une seule méthode D-Bus par tour : `ObjectManager.GetManagedObjects`, qui renvoie toutes les
-//! propriétés de toutes les unités d'un coup. Pas de proxy par unité, pas d'appel par propriété.
-//! La lecture des propriétés d'unité ne demande aucun privilège.
+//! Deux appels par tour : `Manager.ListUnits` (toutes les unités chargées, leurs états) puis
+//! `Properties.GetAll` par unité (démarrage, redémarrages, code de sortie), lancés en parallèle.
+//! Ces deux méthodes sont ouvertes aux clients non privilégiés par la politique D-Bus de systemd
+//! (`org.freedesktop.systemd1.conf`) : `ObjectManager.GetManagedObjects`, elle, est réservée à
+//! root et renvoie `AccessDenied` à un simple utilisateur.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use futures::StreamExt;
 use serde::Deserialize;
-use zbus::fdo::ObjectManagerProxy;
-use zbus::zvariant::{self, Value};
+use zbus::zvariant::{self, ObjectPath, Value};
 use zbus::{Connection, Error};
 
 use crate::cgroup::{self, CgroupStats};
@@ -19,14 +21,26 @@ use crate::source::{Entity, ExitInfo, Kind, Sample, Source, SourceStatus, Status
 
 pub const BUS: &str = "org.freedesktop.systemd1";
 pub const MANAGER_PATH: &str = "/org/freedesktop/systemd1";
-const UNIT_PREFIX: &str = "/org/freedesktop/systemd1/unit/";
-const UNIT_IFACE: &str = "org.freedesktop.systemd1.Unit";
-const SERVICE_IFACE: &str = "org.freedesktop.systemd1.Service";
+const MANAGER_IFACE: &str = "org.freedesktop.systemd1.Manager";
+const PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 const SAMPLE_TIMEOUT: Duration = Duration::from_millis(600);
+/// GetAll en parallèle sur 16 unités : le bus local encaisse, et le tour reste sous le timeout.
+const PROPS_PARALLEL: usize = 16;
 
-/// Propriétés d'un objet D-Bus, clés en `String` : le type de `zbus::fdo` est typé par des
-/// `Cow` et des `Owned*`, et les clés en `String` se manipulent sans emprunt.
-type Objects = HashMap<String, HashMap<String, HashMap<String, Value<'static>>>>;
+/// Une ligne de `ListUnits`, signature `(ssssssouso)` : nom, description, état de chargement,
+/// état actif, sous-état, unité suivie, chemin de l'objet, job, type de job, chemin du job.
+type UnitRow<'a> = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    ObjectPath<'a>,
+    u32,
+    String,
+    ObjectPath<'a>,
+);
 
 /// Les propriétés lues sur `Unit` et `Service`. Le fixture de test a exactement ces clés, avec
 /// les noms D-Bus.
@@ -90,34 +104,34 @@ impl SystemdSource {
         Ok(c)
     }
 
-    async fn managed_objects(&self, conn: &Connection) -> Result<Objects, Error> {
-        let proxy = ObjectManagerProxy::builder(conn)
-            .destination(BUS)?
-            .path(MANAGER_PATH)?
-            .build()
+    /// `ListUnits` : les `.service` chargés, avec leurs états et le chemin D-Bus de leur objet.
+    /// Un seul appel pour toutes les unités.
+    async fn services(&self, conn: &Connection) -> Result<Vec<(String, String, UnitProps)>, Error> {
+        let reply = conn
+            .call_method(
+                Some(BUS),
+                MANAGER_PATH,
+                Some(MANAGER_IFACE),
+                "ListUnits",
+                &(),
+            )
             .await?;
-        Ok(proxy
-            .get_managed_objects()
-            .await?
-            .into_iter()
-            .map(|(path, ifaces)| {
-                (
-                    path.to_string(),
-                    ifaces
-                        .into_iter()
-                        .map(|(name, props)| {
-                            (
-                                name.to_string(),
-                                props
-                                    .into_iter()
-                                    .map(|(k, v)| (k, Value::from(v)))
-                                    .collect(),
-                            )
-                        })
-                        .collect(),
-                )
-            })
+        let body = reply.body();
+        Ok(body
+            .deserialize::<Vec<UnitRow<'_>>>()?
+            .iter()
+            .filter_map(service_row)
             .collect())
+    }
+
+    /// `GetAll` avec un nom d'interface vide : toutes les propriétés de l'unité, en un appel.
+    async fn get_all(&self, conn: &Connection, path: String) -> Result<UnitProps, Error> {
+        let reply = conn
+            .call_method(Some(BUS), path, Some(PROPS_IFACE), "GetAll", &("",))
+            .await?;
+        let body = reply.body();
+        let props = body.deserialize::<HashMap<String, Value<'_>>>()?;
+        Ok(props_of(&props))
     }
 }
 
@@ -139,13 +153,37 @@ impl Source for SystemdSource {
                     return Vec::new();
                 }
             };
-            match tokio::time::timeout(SAMPLE_TIMEOUT, self.managed_objects(&conn)).await {
-                Ok(Ok(objects)) => {
-                    self.set_status(match cgroup::status(&self.cgroup_root) {
-                        SourceStatus::Ready => SourceStatus::Ready,
-                        other => SourceStatus::Degraded(other.message()),
-                    });
-                    entities(&objects, &self.cgroup_root, &self.proc_root)
+            let conn = &conn;
+            let collect = async {
+                let rows = self.services(conn).await?;
+                let calls = rows
+                    .iter()
+                    .map(|row| self.get_all(conn, row.1.clone()))
+                    .collect::<Vec<_>>();
+                let details = futures::stream::iter(calls)
+                    .buffer_unordered(PROPS_PARALLEL)
+                    .collect::<Vec<Result<UnitProps, Error>>>()
+                    .await;
+                let mut refused = None;
+                let units = rows
+                    .iter()
+                    .zip(details)
+                    .map(|((name, _, states), detail)| match detail {
+                        Ok(full) => (name.clone(), with_states(states.clone(), full)),
+                        Err(e) => {
+                            // Les propriétés sont refusées : la ligne garde son état, pas de
+                            // uptime ni de code de sortie.
+                            refused.get_or_insert(e.to_string());
+                            (name.clone(), states.clone())
+                        }
+                    })
+                    .collect();
+                Ok::<(Vec<(String, UnitProps)>, Option<String>), Error>((units, refused))
+            };
+            match tokio::time::timeout(SAMPLE_TIMEOUT, collect).await {
+                Ok(Ok((units, refused))) => {
+                    self.set_status(self.ready_status(refused));
+                    entities(units, &self.cgroup_root, &self.proc_root)
                 }
                 Ok(Err(e)) => {
                     self.set_status(SourceStatus::Unavailable(format!("unités systemd : {e}")));
@@ -161,33 +199,51 @@ impl Source for SystemdSource {
     }
 }
 
-/// Uniquement les `.service` : `*.timer`, `*.mount`, `*.socket`, `*.scope` et `*.slice` ne sont
-/// pas des services et ne sont pas demandés.
-fn unit_name(path: &str) -> Option<String> {
-    let raw = path.strip_prefix(UNIT_PREFIX)?;
-    unescape(raw)
-}
-
-/// Déchiffrement des noms d'unité dans les chemins D-Bus : `_2e` -> `.`, `_2d` -> `-`,
-/// `_5f` -> `_`.
-pub fn unescape(escaped: &str) -> Option<String> {
-    let bytes = escaped.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'_' {
-            let hex = bytes.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(&String::from_utf8_lossy(hex), 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
+impl SystemdSource {
+    /// Prêt si le cgroup est lisible et que `GetAll` n'a pas été refusé ; dégradé sinon.
+    fn ready_status(&self, refused: Option<String>) -> SourceStatus {
+        match (cgroup::status(&self.cgroup_root), refused) {
+            (SourceStatus::Ready, None) => SourceStatus::Ready,
+            (SourceStatus::Ready, Some(e)) => {
+                SourceStatus::Degraded(format!("propriétés unités : {e}"))
+            }
+            (other, _) => SourceStatus::Degraded(other.message()),
         }
     }
-    String::from_utf8(out).ok()
 }
 
-fn str_of(props: &HashMap<String, Value<'static>>, key: &str) -> String {
+/// Ligne de `ListUnits` -> `(nom, chemin de l'objet, états)`. Uniquement les `.service` :
+/// `*.timer`, `*.mount`, `*.socket`, `*.scope` et `*.slice` ne sont pas des services.
+fn service_row(row: &UnitRow<'_>) -> Option<(String, String, UnitProps)> {
+    if !row.0.ends_with(".service") {
+        return None;
+    }
+    Some((
+        row.0.clone(),
+        row.6.to_string(),
+        UnitProps {
+            load_state: row.2.clone(),
+            active_state: row.3.clone(),
+            sub_state: row.4.clone(),
+            description: row.1.clone(),
+            ..Default::default()
+        },
+    ))
+}
+
+/// Les états de `ListUnits`, complétés par les propriétés de `GetAll` : `ListUnits` fait foi
+/// pour l'état, `GetAll` apporte le démarrage, les redémarrages et le code de sortie.
+fn with_states(states: UnitProps, full: UnitProps) -> UnitProps {
+    UnitProps {
+        active_state: states.active_state,
+        sub_state: states.sub_state,
+        load_state: states.load_state,
+        description: states.description,
+        ..full
+    }
+}
+
+fn str_of(props: &HashMap<String, Value<'_>>, key: &str) -> String {
     props
         .get(key)
         .and_then(|v| v.downcast_ref::<&str>().ok())
@@ -195,11 +251,11 @@ fn str_of(props: &HashMap<String, Value<'static>>, key: &str) -> String {
         .to_string()
 }
 
-fn num_of<T>(props: &HashMap<String, Value<'static>>, key: &str) -> T
+fn num_of<T>(props: &HashMap<String, Value<'_>>, key: &str) -> T
 where
     T: Default,
-    T: TryFrom<Value<'static>>,
-    <T as TryFrom<Value<'static>>>::Error: Into<zvariant::Error>,
+    T: for<'a> TryFrom<Value<'a>>,
+    for<'a> <T as TryFrom<Value<'a>>>::Error: Into<zvariant::Error>,
 {
     props
         .get(key)
@@ -208,21 +264,18 @@ where
         .unwrap_or_default()
 }
 
-/// Propriétés D-Bus -> `UnitProps`.
-pub fn props(interfaces: &HashMap<String, HashMap<String, Value<'static>>>) -> UnitProps {
-    let empty = HashMap::new();
-    let unit = interfaces.get(UNIT_IFACE).unwrap_or(&empty);
-    let service = interfaces.get(SERVICE_IFACE).unwrap_or(&empty);
+/// Propriétés de `GetAll` (toutes interfaces confondues) -> `UnitProps`.
+pub fn props_of(p: &HashMap<String, Value<'_>>) -> UnitProps {
     UnitProps {
-        active_state: str_of(unit, "ActiveState"),
-        sub_state: str_of(unit, "SubState"),
-        result: str_of(unit, "Result"),
-        load_state: str_of(unit, "LoadState"),
-        description: str_of(unit, "Description"),
-        main_pid: num_of(unit, "MainPID"),
-        n_restarts: num_of(service, "NRestarts"),
-        exec_main_status: num_of(service, "ExecMainStatus"),
-        active_enter_timestamp: num_of(unit, "ActiveEnterTimestamp"),
+        active_state: str_of(p, "ActiveState"),
+        sub_state: str_of(p, "SubState"),
+        result: str_of(p, "Result"),
+        load_state: str_of(p, "LoadState"),
+        description: str_of(p, "Description"),
+        main_pid: num_of(p, "MainPID"),
+        n_restarts: num_of(p, "NRestarts"),
+        exec_main_status: num_of(p, "ExecMainStatus"),
+        active_enter_timestamp: num_of(p, "ActiveEnterTimestamp"),
     }
 }
 
@@ -277,16 +330,9 @@ pub fn entity(unit: &str, p: &UnitProps, stats: Option<CgroupStats>) -> Entity {
     }
 }
 
-fn entities(objects: &Objects, cgroup_root: &Path, proc_root: &Path) -> Vec<Entity> {
+fn entities(units: Vec<(String, UnitProps)>, cgroup_root: &Path, proc_root: &Path) -> Vec<Entity> {
     let mut out = Vec::new();
-    for (path, interfaces) in objects {
-        let Some(name) = unit_name(path) else {
-            continue;
-        };
-        if !name.ends_with(".service") {
-            continue;
-        }
-        let p = props(interfaces);
+    for (name, p) in units {
         let stats = cgroup::stats_for(cgroup::systemd_candidates(cgroup_root, &name))
             .or_else(|| cgroup::proc_stats(proc_root, p.main_pid));
         out.push(entity(&name, &p, stats));
@@ -361,22 +407,101 @@ mod tests {
         assert_eq!(status_of("deactivated"), Status::Unknown);
     }
 
+    fn row(id: &str, path: &str, active: &str, sub: &str) -> UnitRow<'static> {
+        (
+            id.into(),
+            "Un service".into(),
+            "loaded".into(),
+            active.into(),
+            sub.into(),
+            String::new(),
+            ObjectPath::try_from(path.to_string()).unwrap(),
+            0,
+            String::new(),
+            ObjectPath::try_from("/").unwrap(),
+        )
+    }
+
     #[test]
-    fn noms_unite_dechiffres() {
+    fn listunits_garde_les_services_et_leurs_etats() {
+        let rows = [
+            row(
+                "nginx.service",
+                "/org/freedesktop/systemd1/unit/nginx_2eservice",
+                "active",
+                "running",
+            ),
+            row(
+                "nginx.timer",
+                "/org/freedesktop/systemd1/unit/nginx_2etimer",
+                "active",
+                "waiting",
+            ),
+            row(
+                "backup.service",
+                "/org/freedesktop/systemd1/unit/backup_2eservice",
+                "failed",
+                "failed",
+            ),
+        ];
+        let units: Vec<(String, String, UnitProps)> = rows.iter().filter_map(service_row).collect();
+        assert_eq!(units.len(), 2, "un timer n'est pas un service");
+        assert_eq!(units[0].0, "nginx.service");
         assert_eq!(
-            unit_name("/org/freedesktop/systemd1/unit/nginx_2eservice"),
-            Some("nginx.service".into())
+            units[0].1, "/org/freedesktop/systemd1/unit/nginx_2eservice",
+            "le chemin de l'objet vient de ListUnits"
         );
-        assert_eq!(
-            unit_name("/org/freedesktop/systemd1/unit/getty_2d1_2eservice"),
-            Some("getty-1.service".into())
+        assert_eq!(units[0].2.active_state, "active");
+        assert_eq!(units[0].2.sub_state, "running");
+        assert_eq!(units[0].2.description, "Un service");
+        assert_eq!(units[1].2.active_state, "failed");
+
+        let e = entity(
+            &units[1].0,
+            &units[1].2,
+            Some(CgroupStats {
+                mem_bytes: 1,
+                cpu_usage_usec: 2,
+                pids: 1,
+                write_bytes: None,
+            }),
         );
-        assert_eq!(
-            unit_name("/org/freedesktop/systemd1/unit/crond_5fservice"),
-            Some("crond_service".into())
-        );
-        assert_eq!(unit_name("/org/freedesktop/systemd1"), None);
-        assert_eq!(unescape("nginx_2"), None, "hex incomplet");
+        assert_eq!(e.status, Status::Failed);
+    }
+
+    #[test]
+    fn getall_extrait_les_proprietes_et_complete_les_etats() {
+        let mut p: HashMap<String, Value<'static>> = HashMap::new();
+        p.insert("Result".into(), Value::from("oom-kill"));
+        p.insert("NRestarts".into(), Value::from(4u32));
+        p.insert("ExecMainStatus".into(), Value::from(9i32));
+        p.insert("MainPID".into(), Value::from(1432u32));
+        p.insert("ActiveEnterTimestamp".into(), Value::from(1u64));
+        let full = props_of(&p);
+        assert_eq!(full.result, "oom-kill");
+        assert_eq!(full.n_restarts, 4);
+        assert_eq!(full.exec_main_status, 9);
+        assert_eq!(full.main_pid, 1432);
+        assert_eq!(full.active_enter_timestamp, 1);
+
+        // `ListUnits` fait foi pour l'état : `GetAll` ne l'écrase pas.
+        let states = UnitProps {
+            active_state: "failed".into(),
+            sub_state: "failed".into(),
+            description: "Sauvegarde".into(),
+            ..Default::default()
+        };
+        let merged = with_states(states, full);
+        assert_eq!(merged.active_state, "failed");
+        assert_eq!(merged.sub_state, "failed");
+        assert_eq!(merged.description, "Sauvegarde");
+        assert_eq!(merged.n_restarts, 4);
+
+        let e = entity("backup.service", &merged, None);
+        assert_eq!(e.status, Status::Failed);
+        assert!(e.exit.as_ref().unwrap().oom_killed);
+        assert_eq!(e.exit.as_ref().unwrap().code, Some(9));
+        assert_eq!(e.restarts, 4);
     }
 
     #[test]

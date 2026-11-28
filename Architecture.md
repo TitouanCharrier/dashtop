@@ -62,7 +62,7 @@ pub trait Source: Send + Sync {
 
 | Donnée | Systemd | Docker / Podman |
 |---|---|---|
-| Existence, état, uptime, restarts, code de sortie | D-Bus (`zbus`) : `ActiveState`, `SubState`, `Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp` | `bollard` `/containers/json`, `inspect` → `State.Status/ExitCode/OOMKilled/StartedAt/FinishedAt` |
+| Existence, état, uptime, restarts, code de sortie | D-Bus (`zbus`) : `ListUnits` (état, description) puis `GetAll` par unité (`Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp`) | `bollard` `/containers/json`, `inspect` → `State.Status/ExitCode/OOMKilled/StartedAt/FinishedAt` |
 | RAM / CPU | **cgroup v2** : `memory.current`, `cpu.stat` (`usage_usec`), `pids.current` | cgroup v2 (même walker, sous `/sys/fs/cgroup/.../docker/`) ; repli `stats` de l'API |
 | Logs | `journalctl -u <unit> -n 200 -o json --no-pager` (subprocess, à la demande) | `container_logs` (`tail`, `since`, `timestamps`) |
 | Événements (crash live) | poll `journalctl --since "5 min ago" -p warning -u <unit>` | flux `events` de l'API (branché, borné) |
@@ -70,6 +70,10 @@ pub trait Source: Send + Sync {
 - **cgroup v2 = la voie principale** : un seul walker de fichiers donne RAM/CPU des services *et*
   des containers, sans dépendre de la D-Bus ni du daemon. Détection : existence de
   `/sys/fs/cgroup/cgroup.controllers`.
+- **Deux appels D-Bus par tour, pas plus** : `ListUnits` puis `GetAll` par unité (parallèle, sous
+  le timeout). `ObjectManager.GetManagedObjects` est écarté : la politique D-Bus de systemd
+  (`org.freedesktop.systemd1.conf`) ne l'ouvre qu'à root, un utilisateur normal reçoit
+  `AccessDenied` et n'a aucun service à l'écran.
 - `shortcut: cgroup v1 = stats du PID principal (`/proc/<pid>/status` VmRSS, `/proc/<pid>/stat`),
   à monter si un parc concerné existe`.
 - % CPU = delta : les compteurs (cgroup `usage_usec`, API Docker) sont **cumulatifs**. Le collecteur
@@ -183,6 +187,7 @@ horloge monotone, il ne sort pas du JSON.
 | Situation | Comportement affiché |
 |---|---|
 | Pas de D-Bus / pas de systemd | source `systemd` en `Unavailable`, liste des containers seule |
+| `GetAll` refusé sur les unités | services affichés sans uptime ni code de sortie, `Degraded: propriétés unités : …` |
 | `docker.sock` absent | `Unavailable: socket introuvable` |
 | `docker.sock` non lisible | `Unavailable: permission denied — groupe docker` |
 | cgroup v1 | `Degraded: stats du PID principal` |
@@ -201,7 +206,7 @@ src/cgroup.rs      walker cgroup v2 + repli /proc
 src/host.rs        sysinfo : load, CPU par cœur, RAM, swap, disque, uptime (échantillonné par le collecteur)
 src/logs.rs        journalctl -o json (borne de lignes, timeout) / bollard logs
 src/source/mod.rs  trait Source, SourceStatus, fusion
-src/source/systemd.rs   zbus : properties des unités
+src/source/systemd.rs   zbus : `ListUnits` + `Properties.GetAll`
 src/source/docker.rs    bollard : list, inspect, stats, logs, events
 src/ui/mod.rs      render(frame, &App) : header, barres par cœur, liste, détail, logs, journal
 src/ui/graph.rs    sparkline braille + dégradé par colonne
