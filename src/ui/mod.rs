@@ -12,7 +12,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Position, Rect},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span, Text},
-    widgets::{Bar, BarChart, BarGroup, Block, Borders, Clear, Paragraph, Widget, Wrap},
+    widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap},
     Frame,
 };
 
@@ -28,21 +28,17 @@ pub fn render(frame: &mut Frame, app: &App) {
         .bg(app.theme.bg)
         .render(area, frame.buffer_mut());
     let degrades = degradations(app);
-    // Le header tient sur 6 lignes ; un terminal plus bas ne garde que le titre et le CPU/RAM.
+    // Le header tient sur 6 lignes (titre, système, processus, sources + bordures).
     let header = if area.height >= 10 { 6 } else { 4 };
-    // Barres par cœur et graphe : que sur un écran qui a la place, la liste prime.
-    let roomy = area.width >= 70 && area.height >= 22;
     // La matrice est bornée : la liste des entités garde la place, le texte de la matrice se coupe.
     let matrix = if degrades.is_empty() {
         Constraint::Length(0)
     } else {
         Constraint::Length((1 + degrades.len() as u16 + 2).min(9))
     };
-    let [header, matrix, cores, graph, body, footer] = Layout::vertical([
+    let [header, matrix, body, footer] = Layout::vertical([
         Constraint::Length(header),
         matrix,
-        Constraint::Length(if roomy { 5 } else { 0 }),
-        Constraint::Length(if roomy { 4 } else { 0 }),
         Constraint::Min(3),
         // Les 10 noms de thème tiennent sur deux lignes : le sélecteur prend la place le temps
         // d'un `t` pressé, la liste des entités se réduit d'autant.
@@ -53,10 +49,6 @@ pub fn render(frame: &mut Frame, app: &App) {
     render_header(frame, header, app);
     if !degrades.is_empty() {
         render_matrix(frame, matrix, &degrades, &app.theme);
-    }
-    if roomy {
-        render_cores(frame, cores, app);
-        render_graph(frame, graph, app);
     }
     render_body(frame, body, app);
     render_footer(frame, footer, app);
@@ -124,6 +116,10 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
             format!("{:.1}%", host.cpu_total),
             Style::default().fg(gauge(t, host.cpu_total as f64)),
         ),
+        Span::styled(
+            format!(" /{} coeurs", host.cores.len()),
+            Style::default().fg(t.muted),
+        ),
         Span::raw("  "),
         Span::styled(
             icon(app.icons, "\u{f1c0}", "ram"),
@@ -133,9 +129,29 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
             fmt_pair(host.mem),
             Style::default().fg(gauge(t, ratio(host.mem))),
         ),
+        Span::raw("  "),
+        Span::styled(
+            gauge_bar(ratio(host.mem) * 100.0, 10),
+            Style::default().fg(gauge(t, ratio(host.mem))),
+        ),
     ]);
 
-    let cores = Line::from(vec![
+    // Le processus dashtop : ce que le CPU et la Ram de la ligne du dessus lui coûtent.
+    let proc = Line::from(vec![
+        Span::styled(
+            icon(app.icons, "\u{f0a0}", "proc"),
+            Style::default().fg(t.muted),
+        ),
+        Span::styled(
+            format!(
+                "dashtop {:.1}% CPU · {} Ram · {} threads",
+                host.proc_cpu_pct,
+                fmt_bytes(host.proc_mem_bytes),
+                host.proc_threads,
+            ),
+            Style::default().fg(t.ink),
+        ),
+        Span::raw("  "),
         Span::styled(
             icon(app.icons, "\u{f0ec}", "swap"),
             Style::default().fg(t.muted),
@@ -147,16 +163,10 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(t.muted),
         ),
         Span::styled(fmt_disk(host), Style::default().fg(t.ink)),
-        Span::raw("  "),
-        Span::styled("cœurs ", Style::default().fg(t.muted)),
-        Span::styled(
-            fmt_cores(host),
-            Style::default().fg(gauge(t, host.cpu_total as f64)),
-        ),
     ]);
 
     frame.render_widget(
-        Paragraph::new(vec![title, stats, cores, sources_line(app, t)]).block(
+        Paragraph::new(vec![title, stats, proc, sources_line(app, t)]).block(
             Block::default()
                 .borders(Borders::ALL)
                 .title(format!(" {name} ")),
@@ -585,67 +595,6 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-/// Barres CPU par cœur, couleur du dégradé. 8 cœurs : le total reste la ligne du header.
-fn render_cores(frame: &mut Frame, area: Rect, app: &App) {
-    let t = &app.theme;
-    let bars: Vec<Bar> = app
-        .host
-        .cores
-        .iter()
-        .take(8)
-        .enumerate()
-        .map(|(i, c)| {
-            Bar::default()
-                .value((*c as f64).round() as u64)
-                .label(Line::from(format!("{i}")))
-                .text_value(format!("{:.0}", *c))
-                .style(Style::default().fg(theme::ramp(t, *c as f64 / 100.0)))
-        })
-        .collect();
-    frame.render_widget(
-        BarChart::default()
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title(format!(" cœurs {} ", fmt_cores(&app.host))),
-            )
-            .data(BarGroup::default().bars(&bars))
-            .bar_width(3)
-            .bar_gap(1)
-            .max(100)
-            .label_style(Style::default().fg(t.muted))
-            .value_style(Style::default().fg(t.ink)),
-        area,
-    );
-}
-
-/// Graphe de la sélection : une ligne braille pour CPU, une pour RAM, dégradé par colonne.
-fn render_graph(frame: &mut Frame, area: Rect, app: &App) {
-    let t = &app.theme;
-    let name = match app.current() {
-        Some(e) => e.name.clone(),
-        None => "aucune sélection".into(),
-    };
-    let ring = app.series.get(&name);
-    let width = area.width.saturating_sub(2).saturating_sub(5) as usize;
-    let points = |slot: usize| -> Vec<f64> {
-        ring.map(|r| r.iter().map(|p| p[slot]).collect())
-            .unwrap_or_default()
-    };
-    frame.render_widget(
-        Paragraph::new(vec![
-            spark_row("cpu", &points(0), width, t),
-            spark_row("ram", &points(1), width, t),
-        ])
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(format!(" graphe {name} ")),
-        ),
-        area,
-    );
-}
-
 pub const KEYS: [&str; 11] = [
     "q quitter",
     "j/k carte sélectionnée",
@@ -771,25 +720,21 @@ fn permission(msg: &str) -> bool {
     m.contains("permission") || m.contains("denied") || m.contains("accès")
 }
 
-/// `cpu 12.5%` est la ligne du dessus ; ici la répartition, coupée à 8 cœurs.
-/// `shortcut: 8 cœurs affichés, le total est dans la ligne précédente ; barres par cœur en v1.5`.
-fn fmt_cores(host: &Host) -> String {
-    let shown: Vec<String> = host
-        .cores
-        .iter()
-        .take(8)
-        .map(|c| format!("{c:.0}"))
-        .collect();
-    let extra = host.cores.len().saturating_sub(8);
-    if extra > 0 {
-        format!("{} +{extra}", shown.join(" "))
-    } else {
-        shown.join(" ")
-    }
-}
-
 fn fmt_pair(part: crate::host::Mem) -> String {
     format!("{}/{}", fmt_bytes(part.used), fmt_bytes(part.total))
+}
+
+/// Jauge Ram du header : `width` caractères, pleine à droite.
+fn gauge_bar(pct: f64, width: usize) -> String {
+    const CHARS: [char; 8] = ['▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
+    let filled = (pct / 100.0 * width as f64).clamp(0.0, width as f64);
+    let whole = filled as usize;
+    let mut s = "█".repeat(whole);
+    if filled - whole as f64 > 0.0 {
+        s.push(CHARS[((filled - whole as f64) * 8.0) as usize % 8]);
+    }
+    s.push_str(&" ".repeat(width - s.chars().count()));
+    s
 }
 
 fn fmt_disk(host: &Host) -> String {
@@ -885,6 +830,11 @@ mod tests {
                 used: 40 * 1024u64.pow(3),
                 total: 100 * 1024u64.pow(3),
             },
+            proc_cpu_pct: 2.1,
+            proc_mem_bytes: 320 * 1024u64.pow(2),
+            proc_threads: 3,
+            proc_pid: 4242,
+            proc_cmd: "dashtop".into(),
         }
     }
 
@@ -955,9 +905,9 @@ mod tests {
         assert!(s.contains("api-legacy"), "{s}");
     }
 
-    /// Graphe de la carte sélectionnée : points braille U+2800, étiquettes cpu/ram.
+    /// Graphe de la carte : points braille U+2800, étiquettes cpu/net/io. Le header n'a plus de graphe.
     #[test]
-    fn le_graphe_dessine_la_serie_de_la_selection() {
+    fn le_graphe_dessine_la_serie_de_la_carte() {
         let mut app = app_with_host();
         app.entities = vec![service("nginx.service", 42.0, 1024, Status::Running)];
         app.pinned = vec!["nginx.service".into()];
@@ -969,49 +919,36 @@ mod tests {
         );
 
         let s = screen(&app, 100, 24);
-        assert!(s.contains("graphe nginx.service"), "{s}");
+        assert!(s.contains("nginx.service"), "{s}");
         assert!(s.contains("cpu"), "{s}");
-        assert!(
-            s.chars().any(|c| (0x2800..=0x28ff).contains(&(c as u32))),
-            "au moins un point braille : {s}"
-        );
+        assert!(!s.contains("graphe"), "le graphe vit dans la carte : {s}");
+        let points: Vec<char> = s
+            .chars()
+            .filter(|c| (0x2800..=0x28ff).contains(&(*c as u32)))
+            .collect();
+        assert!(points.len() >= 3, "une ligne braille par série : {s}");
     }
 
-    /// Carte sélectionnée sans série (premier tick) : le panneau reste, il ne panique pas.
+    /// Carte sans série (premier tick) : la ligne reste, elle annonce la série en cours.
     #[test]
-    fn le_graphe_dune_selection_sans_serie_restera_affiche() {
+    fn le_graphe_dune_carte_sans_serie_restera_affiche() {
         let mut app = app_with_host();
         app.entities = vec![service("nginx.service", 1.0, 1024, Status::Running)];
         app.pinned = vec!["nginx.service".into()];
         let s = screen(&app, 100, 24);
-        assert!(s.contains("graphe nginx.service"), "{s}");
+        assert!(s.contains("nginx.service"), "{s}");
         assert!(s.contains("série en cours"), "{s}");
     }
 
-    /// Barres par cœur, couleur du dégradé : deux charges, deux couleurs.
+    /// Le header donne le nombre de cœurs et le CPU total : plus de barres par cœur.
     #[test]
-    fn les_barres_par_coeur_utilisent_le_degrade() {
+    fn le_header_donne_le_nombre_de_coeurs() {
         let mut app = app_with_host();
         app.host.cores = vec![40.0, 100.0];
         let s = screen(&app, 100, 24);
-        assert!(s.contains("cœurs"), "{s}");
-        // Barres = glyphes de blocs U+2581..U+2588 (pleins et partiels).
-        let bars: Vec<Color> = cells(&app, 100, 24)
-            .into_iter()
-            .filter(|(symbol, _)| {
-                symbol
-                    .chars()
-                    .all(|c| (0x2581..=0x2588).contains(&(c as u32)))
-            })
-            .map(|(_, c)| c)
-            .filter(|c| *c != Color::Reset)
-            .collect();
-        assert!(!bars.is_empty(), "aucune barre dessinée : {s}");
-        let colors: std::collections::HashSet<Color> = bars.into_iter().collect();
-        assert!(
-            colors.len() >= 2,
-            "dégradé, pas une couleur fixe : {colors:?} : {s}"
-        );
+        assert!(s.contains("2 coeurs"), "{s}");
+        assert!(s.contains("cpu 9.0%"), "{s}");
+        assert!(!s.contains("cœurs"), "la section cœurs est partie : {s}");
     }
 
     #[test]
@@ -1041,6 +978,7 @@ mod tests {
         assert!(s.contains('\u{f2db}'), "glyphe Nerd Font : {s}");
     }
 
+    /// Le header : le système, puis le processus dashtop. Pas de barres par cœur, pas de graphe.
     #[test]
     fn header_affiche_toutes_les_stats_hote() {
         let screen = screen(&app_with_host(), 100, 24);
@@ -1052,10 +990,23 @@ mod tests {
             "ram 3.0Gi/16.0Gi",
             "swap 512B/2.0Gi",
             "disque 40.0Gi/100.0Gi",
-            "cœurs 10 20 5 1",
+            "dashtop 2.1% CPU",
+            "threads",
         ] {
             assert!(screen.contains(expected), "{expected} : {screen}");
         }
+        assert!(
+            screen.contains(['█', '▉', '▊', '▋', '▌', '▍', '▎', '▏']),
+            "la jauge Ram est dans le header : {screen}"
+        );
+        assert!(
+            !screen.contains("cœurs"),
+            "la section cœurs est partie : {screen}"
+        );
+        assert!(
+            !screen.contains("graphe"),
+            "le graphe est dans les cartes : {screen}"
+        );
     }
 
     #[test]
@@ -1064,14 +1015,6 @@ mod tests {
         let screen = screen(&app, 60, 12);
         assert!(screen.contains("hôte inconnu"), "{screen}");
         assert!(screen.contains("cpu 0.0%"), "{screen}");
-    }
-
-    #[test]
-    fn cœurs_coupes_a_huit() {
-        let mut host = host();
-        host.cores = (0..12).map(|i| i as f32).collect();
-        let s = fmt_cores(&host);
-        assert_eq!(s, "0 1 2 3 4 5 6 7 +4", "{s}");
     }
 
     /// La zone de recherche porte l'ordre du tri (`s`) sur toutes les entités, pas seulement les cartes.

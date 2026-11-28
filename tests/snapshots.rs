@@ -38,7 +38,7 @@ fn host() -> Host {
         name: "serveur".into(),
         uptime_secs: 12_345,
         load: [0.24, 0.51, 0.4],
-        cores: vec![12.5, 3.0],
+        cores: vec![12.5, 3.0, 1.0, 0.5, 2.0, 4.0, 0.0, 0.0, 1.5, 2.5, 3.5, 6.0],
         cpu_total: 7.75,
         mem: Mem {
             used: 2 * 1024u64.pow(3),
@@ -52,6 +52,11 @@ fn host() -> Host {
             used: 20 * 1024u64.pow(3),
             total: 90 * 1024u64.pow(3),
         },
+        proc_cpu_pct: 2.1,
+        proc_mem_bytes: 320 * 1024u64.pow(2),
+        proc_threads: 3,
+        proc_pid: 4242,
+        proc_cmd: "dashtop".into(),
     }
 }
 

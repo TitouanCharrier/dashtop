@@ -111,14 +111,16 @@ tokio::main
 ## UI
 
 ```
-┌ header : hôte, load, CPU total + par cœur, RAM, swap, disque, uptime, [systemd ✓ docker ✓]
-├ cœurs : barres CPU par cœur (8 max, dégradé du thème)      ┐ affichées dès que l'écran
-├ graphe : série CPU/RAM de la sélection (braille U+2800,    │ a 70 colonnes et 22 lignes
-│          dégradé par colonne, un échantillon par demi-colonne)
+┌ header : hôte, load, CPU total et nombre de cœurs, RAM + jauge, uptime, [systemd ✓ docker ✓]
+│          swap, disque, CPU et RAM du processus dashtop
 ├ cartes : les entités épinglées, 2 colonnes, 8 max (nom | statut | CPU | RAM | uptime | restarts,
 │          trois graphes braille, zone de logs)                          (j/k, Entrée agrandit les logs)
 └ logs : la carte sélectionnée, `Entrée` (journalctl / container_logs, un seul subprocess)
 ```
+
+- **Les seuls graphes de l'écran sont dans les cartes** : sparkline braille U+2800, un échantillon par
+  demi-colonne, dégradé du thème par colonne. Le panneau « cœurs » (barres par cœur) et le panneau
+  « graphe » de la sélection sont retirés : le header donne le CPU total et le nombre de cœurs.
 
 - Clés : `q` quitter, `j/k` ou flèches, `g/G`, `/` recherche-épinglage, `d` désépingle tout, `Enter`
   agrandit les logs de la carte (épingle dans la recherche), `s` tri (ordre de la recherche), `t` thème
@@ -202,12 +204,12 @@ src/main.rs        args (clap), hook de panic, init/restauration terminal, run l
 src/app.rs         App : Vec<Entity>, cartes épinglées, sélection, filtre, anneaux de séries, thème
 src/collector.rs   tick, fan-out, timeout, deltas, tri/limite -> Snapshot
 src/cgroup.rs      walker cgroup v2 + repli /proc
-src/host.rs        sysinfo : load, CPU par cœur, RAM, swap, disque, uptime (échantillonné par le collecteur)
+src/host.rs        sysinfo : load, CPU par cœur, RAM, swap, disque, uptime + CPU/RAM de dashtop (/proc/self)
 src/logs.rs        journalctl -o json (borne de lignes, timeout) / bollard logs
 src/source/mod.rs  trait Source, SourceStatus, fusion
 src/source/systemd.rs   zbus : `ListUnits` + `Properties.GetAll`
 src/source/docker.rs    bollard : list, inspect, stats, logs, events
-src/ui/mod.rs      render(frame, &App) : header, barres par cœur, graphe, cartes, logs, recherche
+src/ui/mod.rs      render(frame, &App) : header (système + processus dashtop), cartes, logs, recherche
 src/ui/graph.rs    sparkline braille + dégradé par colonne
 src/ui/theme.rs    palettes de bashtop + `[themes]` -> Style (`ramp` = dégradé par la teinte)
 src/config.rs      serde, XDG, fusion CLI > config > défauts

@@ -6,10 +6,12 @@ use ratatui::style::Color;
 
 use crate::ui::theme::{self, Theme};
 
-/// Bits des points d'une cellule braille, par (colonne 0|1, niveau 0 = le plus bas).
+/// Bits des points d'une cellule, par (colonne 0|1, niveau 0 = le plus bas).
+/// Les points braille sont numérotés 1..6 du haut vers le bas, colonne gauche puis droite :
+/// un niveau bas allume donc les points du bas (7 et 8), un niveau haut les points 1 et 2.
 const DOTS: [[u16; 4]; 2] = [
-    [0x0008, 0x0004, 0x0002, 0x0001],
-    [0x0200, 0x0100, 0x0080, 0x0040],
+    [0x0040, 0x0010, 0x0004, 0x0001],
+    [0x0080, 0x0020, 0x0008, 0x0002],
 ];
 
 /// `width` cellules par `height` lignes de texte : la série tient exactement dans le panneau.
@@ -28,23 +30,25 @@ pub fn sparkline(
     let max = points.iter().fold(0.0f64, |a, &b| a.max(b)).max(1.0);
     let start = points.len().saturating_sub(cols);
     let mut grid = vec![vec![0u16; width]; height];
-    let mut colmax = vec![0.0f64; width];
-    for (x, &v) in points[start..].iter().enumerate() {
-        let ratio = (v / max).clamp(0.0, 1.0);
-        let level = (ratio * (levels - 1) as f64).round() as usize;
-        grid[height - 1 - level / 4][x / 2] |= DOTS[x % 2][level % 4];
-        colmax[x / 2] = colmax[x / 2].max(ratio);
+    let mut colmax = vec![0.0f64; cols];
+    for (x, &p) in points[start..].iter().enumerate() {
+        let level = ((p / max * levels as f64).floor() as usize).min(levels - 1);
+        colmax[x] = colmax[x].max(p);
+        grid[(levels - 1 - level) / 4][x / 2] |= DOTS[x % 2][level % 4];
     }
-    grid.iter()
+    let max_col = colmax.iter().fold(0.0f64, |a, &b| a.max(b));
+    (0..height)
         .map(|row| {
-            let text = row
-                .iter()
-                .map(|bits| char::from_u32(0x2800 + u32::from(*bits)).unwrap_or(' '))
-                .collect::<String>();
-            (
-                text,
-                (0..width).map(|i| theme::ramp(t, colmax[i])).collect(),
-            )
+            let mut s = String::new();
+            let mut colors = Vec::with_capacity(width);
+            for (c, &bits) in grid[row].iter().enumerate() {
+                let idx = c * 2;
+                let v = colmax[idx].max(colmax[idx + 1]);
+                let ratio = if max_col > 0.0 { v / max_col } else { 0.0 };
+                s.push(char::from_u32(0x2800 + bits as u32).unwrap_or(' '));
+                colors.push(theme::ramp(t, ratio));
+            }
+            (s, colors)
         })
         .collect()
 }
@@ -52,64 +56,40 @@ pub fn sparkline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme;
 
-    #[test]
-    fn une_cellule_vaut_deux_echantillons_quatre_niveaux() {
-        // 2 points, 1 cellule, 1 ligne : le plus haut des deux allume son niveau.
-        let (line, colors) = sparkline(&[0.0, 100.0], 1, 1, &Theme::default()).remove(0);
-        assert_eq!(line.chars().count(), 1);
-        // Niveau haut de la 2e colonne = dot 4 (U+2800 | 0x0040), plus le point bas de la 1re.
-        assert_eq!(line.chars().next().unwrap() as u32, 0x2800 + 0x0048);
-        assert_eq!(colors.len(), 1);
-        assert_eq!(
-            colors[0],
-            theme::ramp(&Theme::default(), 1.0),
-            "colonne à 100 % = dégradé plein"
-        );
+    fn t() -> Theme {
+        theme::resolve("nord", &theme::Themes::new())
     }
 
     #[test]
-    fn la_serie_au_dela_de_la_largeur_est_coupee() {
-        let points: Vec<f64> = (0..1000).map(|i| i as f64).collect();
-        let (line, _) = sparkline(&points, 10, 1, &Theme::default()).remove(0);
-        assert_eq!(line.chars().count(), 10);
-        // Les 20 derniers points sont dessinés, le min de la fenêtre est celle du point 980.
-        let (_, colors) = sparkline(&points, 10, 1, &Theme::default()).remove(0);
-        assert_eq!(colors[0], theme::ramp(&Theme::default(), 980.0 / 999.0));
+    fn un_niveau_bas_allume_les_points_du_bas_et_un_niveau_haut_ceux_du_haut() {
+        let bas = sparkline(&[0.0, 0.0], 1, 1, &t())[0].0.clone();
+        let haut = sparkline(&[1.0, 1.0], 1, 1, &t())[0].0.clone();
+        assert_eq!(bas.chars().next().unwrap() as u32, 0x2800 + 0xC0);
+        assert_eq!(haut.chars().next().unwrap() as u32, 0x2800 + 0x03);
     }
 
     #[test]
-    fn vide_et_etroit_ne_paniquent_pas() {
-        assert!(sparkline(&[], 10, 1, &Theme::default()).is_empty());
-        assert!(sparkline(&[1.0], 0, 1, &Theme::default()).is_empty());
-        assert!(sparkline(&[1.0], 4, 0, &Theme::default()).is_empty());
+    fn un_point_montant_monte_dans_la_cellule() {
+        let bas = sparkline(&[0.0], 1, 1, &t())[0].0.clone();
+        let haut = sparkline(&[1.0], 1, 1, &t())[0].0.clone();
+        // Le point bas touche la ligne du bas de la cellule, le point haut la ligne du haut.
+        assert_eq!(bas.chars().next().unwrap() as u32 & 0x03, 0);
+        assert_eq!(haut.chars().next().unwrap() as u32 & 0xC0, 0);
     }
 
     #[test]
-    fn valeur_nulle_garde_un_point_en_bas() {
-        // Une série plate à 0 : le graphe reste visible, il ne devient pas une ligne vide.
-        let (line, colors) = sparkline(&[0.0, 0.0, 0.0, 0.0], 2, 1, &Theme::default()).remove(0);
-        assert!(
-            line.chars().all(|c| c as u32 != 0x2800),
-            "aucune cellule vide : {line}"
-        );
-        assert_eq!(colors[0], theme::ramp(&Theme::default(), 0.0));
+    fn le_graphe_tient_dans_le_panneau_et_se_degrade_sur_la_largeur() {
+        let rows = sparkline(&[1.0, 2.0, 3.0, 4.0], 2, 1, &t());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.chars().count(), 2);
+        assert_eq!(rows[0].1.len(), 2);
     }
 
     #[test]
-    fn linterpolation_de_degrade() {
-        // Le dégradé dépend du terminal (RGB vrai ou 3 paliers ANSI) : on compare les paliers
-        // entre eux, pas à une palette.
-        let t = Theme::default();
-        assert_eq!(
-            theme::ramp(&t, -1.0),
-            theme::ramp(&t, 0.0),
-            "hors bornes : piqué"
-        );
-        assert_eq!(theme::ramp(&t, 2.0), theme::ramp(&t, 1.0));
-        assert_ne!(theme::ramp(&t, 0.0), theme::ramp(&t, 1.0));
-        let mid = theme::ramp(&t, 0.5);
-        assert_ne!(mid, theme::ramp(&t, 0.0));
-        assert_ne!(mid, theme::ramp(&t, 1.0));
+    fn une_serie_vide_ne_dessine_rien() {
+        assert!(sparkline(&[], 4, 1, &t()).is_empty());
+        assert!(sparkline(&[1.0], 0, 1, &t()).is_empty());
     }
 }

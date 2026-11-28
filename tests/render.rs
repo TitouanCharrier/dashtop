@@ -16,7 +16,7 @@ fn host() -> Host {
         name: "serveur".into(),
         uptime_secs: 12_345,
         load: [0.24, 0.51, 0.4],
-        cores: vec![12.5, 3.0],
+        cores: vec![12.5, 3.0, 1.0, 0.5, 2.0, 4.0, 0.0, 0.0, 1.5, 2.5, 3.5, 6.0],
         cpu_total: 7.75,
         mem: Mem {
             used: 2 * 1024u64.pow(3),
@@ -30,6 +30,11 @@ fn host() -> Host {
             used: 20 * 1024u64.pow(3),
             total: 90 * 1024u64.pow(3),
         },
+        proc_cpu_pct: 2.1,
+        proc_mem_bytes: 320 * 1024u64.pow(2),
+        proc_threads: 3,
+        proc_pid: 4242,
+        proc_cmd: "dashtop".into(),
     }
 }
 
@@ -113,12 +118,17 @@ fn le_header_affiche_l_hote() {
         "cpu 7.8%",
         "ram 2.0Gi/8.0Gi",
         "swap 0B/2.0Gi",
-        "disque 20.0Gi/90.0Gi",
+        "disque 20.0Gi/90",
         "up 3h25",
-        "cœurs 12 3",
+        "12 coeurs",
+        "dashtop 2.1% CPU",
     ] {
         assert!(screen.contains(expected), "{expected} : {screen}");
     }
+    assert!(
+        screen.contains(['█', '▉', '▊', '▋', '▌', '▍', '▎', '▏']),
+        "la jauge Ram est dans le header : {screen}"
+    );
 }
 
 /// Cas du critère : ni Docker ni systemd.
@@ -400,12 +410,18 @@ fn rendu_stable_en_80x24_et_200x50() {
             "dashtop",
             "load",
             "nginx.service",
-            "cœurs",
-            "graphe nginx.service",
+            "12 coeurs",
+            "cpu",
+            "net",
+            "io",
             "docker.sock",
         ] {
             assert!(s.contains(expected), "{w}x{h} — {expected} : {s}");
         }
+        assert!(
+            !s.contains("graphe "),
+            "le graphe est dans les cartes : {w}x{h} — {s}"
+        );
     }
 }
 

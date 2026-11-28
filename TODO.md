@@ -58,11 +58,12 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 - [x] Tests `insta` : un snapshot par onglet (vide / plein / dégradé) — un par état depuis le bloc 10
 
 ## 7. v1.5 — look btop
-- [x] Graphe braille (U+2800) de la série CPU/RAM de la sélection
+- [x] Graphe braille (U+2800) de la série CPU/RAM de la sélection — panneau retiré au bloc 11, les
+      sparklines braille restent dans les cartes
 - [x] Thèmes = les 9 palettes de bashtop + catppuccin-mocha, `[themes.<nom>]` dans la config, cycle `t`
 - [x] Dégradé par la teinte (chemin court du cercle chromatique) : l'interpolation RGB donne un beige ;
       3 paliers ANSI sur un terminal sans truecolor
-- [x] Barres CPU par cœur
+- [x] Barres CPU par cœur — panneau retiré au bloc 11 (le header donne le total et le nombre de cœurs)
 - [x] Sélecteur de thème en direct (`t`)
 - [x] Icônes Nerd Font optionnelles + repli ASCII
 - [x] Critère : rendu stable en 80×24 et 200×50
@@ -106,6 +107,18 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
       de la carte sélectionnée se lisent sur place, `Entrée` les agrandit
 - [x] Clés : `q j k g G / Entrée d s r t ? Échap`
 - [x] Critère : snapshots `insta` par état (vide / plein / dégradé), cartes puis logs agrandis
+
+## 11. Écran allégé : les graphes dans les cartes
+
+- [x] Panneau « cœurs » (barres de CPU par cœur) retiré : le header porte le CPU total et le nombre de cœurs
+- [x] Panneau « graphe » de la sélection retiré : les seuls graphes de l'écran sont les trois sparklines
+      de chaque carte (CPU, réseau, écriture disque)
+- [x] Sparkline braille corrigée : la table de bits allumait les points 1-4 d'une colonne et les points
+      9-10, hors de la cellule et non dessinés par la plupart des polices → illisible. Elle allume
+      maintenant 7/5/3/1 à gauche et 8/6/4/2 à droite, du bas vers le haut, et le niveau maximal
+      n'est plus ramené au point du bas
+- [x] Header : le CPU et la RAM du processus dashtop (lu dans `/proc/self`) + jauge de RAM
+- [x] Critère : le header tient en 6 lignes et ses stats tiennent en 80 colonnes
 
 ## Différé (v2+)
 

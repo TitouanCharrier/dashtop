@@ -31,12 +31,52 @@ pub struct Host {
     pub mem: Mem,
     pub swap: Mem,
     pub disk: Disk,
+    /// Ce que dashtop se coûte à lui-même (CPU, RAM, threads, pid, commande) : lu dans /proc/self.
+    pub proc_cpu_pct: f64,
+    pub proc_mem_bytes: u64,
+    pub proc_threads: u64,
+    pub proc_pid: u32,
+    pub proc_cmd: String,
 }
 
 fn hostname() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_default()
+}
+
+/// Le processus dashtop, lu dans /proc/self : son CPU, sa RAM, ses threads, sa commande.
+///
+/// `shortcut: % CPU moyen depuis le démarrage du processus (utime+stime ÷ temps écoulé), pas
+/// l'instantané de l'intervalle ; à deltaïser si le header doit suivre les pics.`
+fn self_proc() -> (f64, u64, u64, String) {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    // Les 2 premiers champs sont `pid (comm)` : la commande peut contenir des espaces et des
+    // parenthèses, on coupe après la dernière.
+    let fields: Vec<&str> = match stat.rfind(')') {
+        Some(i) => stat[i + 2..].split(' ').collect(),
+        None => Vec::new(),
+    };
+    // Numérotation de proc(5) : utime 14e, stime 15e, num_threads 20e, starttime 22e champ.
+    let field = |n: usize| fields.get(n - 3).and_then(|s| s.parse::<f64>().ok());
+    let (Some(utime), Some(stime), Some(start)) = (field(14), field(15), field(22)) else {
+        return (0.0, 0, 0, String::new());
+    };
+    // USER_HZ vaut 100 sur toutes les architectures Linux ; la page de RSS vaut 4096 o (x86_64, arm64).
+    let cpu_secs = (utime + stime) / 100.0;
+    let elapsed = (System::uptime() as f64 - start / 100.0).max(1.0);
+    let rss_pages = std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|s| s.split(' ').nth(1).and_then(|p| p.parse::<u64>().ok()))
+        .unwrap_or(0);
+    (
+        cpu_secs / elapsed * 100.0,
+        rss_pages * 4096,
+        field(20).unwrap_or(0.0) as u64,
+        std::fs::read_to_string("/proc/self/cmdline")
+            .unwrap_or_default()
+            .replace('\0', " "),
+    )
 }
 
 /// Le `System` vit dans le collecteur entre les tours : un pourcentage CPU a besoin de la
@@ -71,6 +111,7 @@ pub fn sample(system: &mut System, name: &str) -> Host {
         .unwrap_or_default();
 
     let load = System::load_average();
+    let (proc_cpu_pct, proc_mem_bytes, proc_threads, proc_cmd) = self_proc();
     Host {
         name: name.to_string(),
         uptime_secs: System::uptime(),
@@ -86,6 +127,11 @@ pub fn sample(system: &mut System, name: &str) -> Host {
             total: system.total_swap(),
         },
         disk,
+        proc_cpu_pct,
+        proc_mem_bytes,
+        proc_threads,
+        proc_pid: std::process::id(),
+        proc_cmd,
     }
 }
 
@@ -93,6 +139,16 @@ pub fn sample(system: &mut System, name: &str) -> Host {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn le_processus_dashtop_se_mesure_lui_meme() {
+        let (cpu, ram, threads, cmd) = self_proc();
+        // Le binaire de test se lit lui-même : il a de la RAM et au moins un thread.
+        assert!(ram > 100 * 1024, "{ram}");
+        assert!(threads >= 1, "{threads}");
+        assert!((0.0..=100.0).contains(&cpu), "{cpu}");
+        assert!(!cmd.is_empty(), "{cmd}");
+    }
 
     #[test]
     fn echantillon_sur_la_machine_courante() {
