@@ -2,6 +2,7 @@
 //!
 //! Les couleurs viennent du thème (`theme.rs`), jamais d'une constante locale.
 
+pub mod badge;
 pub mod graph;
 pub mod theme;
 
@@ -70,6 +71,9 @@ pub fn render(frame: &mut Frame, app: &App) {
     }
     render_body(frame, body, app);
     render_footer(frame, footer, app);
+    if app.picker {
+        render_picker(frame, frame.area(), app);
+    }
     if app.help {
         render_help(frame, frame.area(), app);
     }
@@ -90,7 +94,14 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
         ),
         Span::raw("  "),
-        Span::styled(app.tab.label(), Style::default().fg(t.ink)),
+        Span::styled(
+            if app.home {
+                format!("accueil · {} cartes", app.pinned.len())
+            } else {
+                app.tab.label().to_string()
+            },
+            Style::default().fg(t.ink),
+        ),
         Span::raw("  "),
         Span::styled(
             format!("entités {}", app.entities.len()),
@@ -242,6 +253,18 @@ fn render_matrix(frame: &mut Frame, area: Rect, rows: &[(Color, String)], t: &Th
 }
 
 fn render_body(frame: &mut Frame, area: Rect, app: &App) {
+    // Écran d'accueil : les cartes épinglées. `Entrée` agrandit les logs de la carte sélectionnée.
+    if app.home {
+        if app.detail {
+            let [cards, logs] =
+                Layout::vertical([Constraint::Percentage(45), Constraint::Min(4)]).areas(area);
+            render_home(frame, cards, app);
+            render_logs(frame, logs, app);
+        } else {
+            render_home(frame, area, app);
+        }
+        return;
+    }
     // Onglet Logs, panneau ouvert : la liste reste visible au-dessus des logs.
     if app.tab == Tab::Logs && app.logs_open.is_some() {
         let [list, logs] =
@@ -266,6 +289,295 @@ fn render_body(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         render_list(frame, area, app);
     }
+}
+
+/// Écran d'accueil : les cartes épinglées, deux colonnes, dans l'ordre d'épinglage.
+fn render_home(frame: &mut Frame, area: Rect, app: &App) {
+    let t = &app.theme;
+    let ranks = app.rows();
+    if ranks.is_empty() {
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(Span::styled(
+                    "aucune carte épinglée",
+                    Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+                )),
+                Line::from(Span::styled(
+                    "/  rechercher puis Entrée : épingle le service ou le container",
+                    Style::default().fg(t.ink),
+                )),
+                Line::from(Span::styled(
+                    "h  liste des entités · d  vider l'accueil · ? aide",
+                    Style::default().fg(t.muted),
+                )),
+            ])
+            .block(Block::default().borders(Borders::ALL).title(" accueil ")),
+            area,
+        );
+        return;
+    }
+    let lanes = Layout::vertical(vec![Constraint::Min(10); ranks.len().div_ceil(2)]).split(area);
+    for (lane, pair) in ranks.chunks(2).enumerate() {
+        let cols = Layout::horizontal(
+            pair.iter()
+                .map(|_| Constraint::Percentage(50))
+                .collect::<Vec<Constraint>>(),
+        )
+        .split(lanes[lane]);
+        for (i, &idx) in pair.iter().enumerate() {
+            let selected = ranks.iter().position(|&r| r == idx) == Some(app.selected);
+            render_card(frame, cols[i], app, idx, selected);
+        }
+    }
+}
+
+/// Carte épinglée : ascii art + compteurs, trois graphes (CPU, réseau, écriture disque), logs.
+fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: bool) {
+    let t = &app.theme;
+    let Some(e) = app.entities.get(idx) else {
+        return;
+    };
+    let card = Block::default()
+        .borders(Borders::ALL)
+        .title(format!(" {} ", e.name))
+        .title_style(
+            Style::default()
+                .fg(status_color(t, e.status))
+                .add_modifier(Modifier::BOLD),
+        )
+        .border_style(Style::default().fg(if selected { t.accent } else { t.muted }));
+    let inner = card.inner(area);
+    frame.render_widget(card, area);
+    if inner.height < 4 || inner.width < 14 {
+        return;
+    }
+    let [head, graphs, logs] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Length(3),
+        Constraint::Min(1),
+    ])
+    .areas(inner);
+
+    let (ring, art) = (&app.series.get(&e.name), badge::badge(&e.name, e.kind));
+    let points = |slot: usize| -> Vec<f64> {
+        ring.map(|r| r.iter().map(|p| p[slot]).collect())
+            .unwrap_or_default()
+    };
+    let rate = |slot: usize| fmt_bytes(points(slot).last().copied().unwrap_or(0.0) as u64);
+
+    // Le badge ne joue que si la carte est assez large : sinon les compteurs prennent tout.
+    let badge_w = if inner.width >= 34 { 13 } else { 0 };
+    let [art_area, stats_area] =
+        Layout::horizontal([Constraint::Length(badge_w), Constraint::Min(1)]).areas(head);
+    frame.render_widget(
+        Paragraph::new(
+            art.iter()
+                .map(|l| {
+                    Line::from(Span::styled(
+                        l.trim_end().to_string(),
+                        Style::default().fg(t.accent),
+                    ))
+                })
+                .collect::<Vec<Line>>(),
+        ),
+        art_area,
+    );
+    let measured = |has: bool, text: String| {
+        if has {
+            text
+        } else {
+            "non mesuré".to_string()
+        }
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(format!(
+                "cpu {:>5.1}%  ram {}",
+                e.cpu_pct,
+                fmt_bytes(e.mem_bytes)
+            )),
+            Line::from(format!(
+                "net {}  pids {}",
+                measured(e.net_bytes.is_some(), format!("{}/s", rate(2))),
+                e.pids
+            )),
+            Line::from(format!(
+                "io  {}",
+                measured(e.write_bytes.is_some(), format!("{}/s", rate(3)))
+            )),
+        ])
+        .style(Style::default().fg(t.ink)),
+        stats_area,
+    );
+
+    let width = (inner.width as usize).saturating_sub(5);
+    frame.render_widget(
+        Paragraph::new(vec![
+            spark_row("cpu", &points(0), width, t),
+            spark_row("net", &points(2), width, t),
+            spark_row("io", &points(3), width, t),
+        ]),
+        graphs,
+    );
+
+    // Logs : la carte sélectionnée lit, les autres gardent les dernières lignes déjà lues.
+    let unit = e.unit.as_str();
+    let cached = app.card_logs.get(unit);
+    let shown: Vec<Line> = match cached {
+        Some(lines) if !lines.is_empty() => lines
+            .iter()
+            .rev()
+            .take(logs.height as usize)
+            .rev()
+            .map(|l| {
+                Line::from(Span::styled(
+                    trim_line(l, logs.width),
+                    Style::default().fg(t.ink),
+                ))
+            })
+            .collect(),
+        _ if app.logs_open.as_deref() == Some(unit) => vec![Line::from(Span::styled(
+            app.log_error
+                .clone()
+                .unwrap_or_else(|| format!("chargement des logs de {unit} …")),
+            Style::default().fg(if app.log_error.is_some() {
+                t.bad
+            } else {
+                t.muted
+            }),
+        ))],
+        _ => vec![Line::from(Span::styled(
+            "logs : j/k sur cette carte",
+            Style::default().fg(t.muted),
+        ))],
+    };
+    frame.render_widget(Paragraph::new(shown), logs);
+}
+
+/// Ligne de journal coupée à la largeur du panneau, sans empiéter sur la cellule suivante.
+fn trim_line(line: &str, width: u16) -> String {
+    let limit = width as usize;
+    if line.chars().count() <= limit {
+        return line.to_string();
+    }
+    let mut cut: String = line.chars().take(limit.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
+/// Ligne de sparkline avec son étiquette : le graphe de la sélection et les cartes partagent ça.
+fn spark_row(label: &str, points: &[f64], width: usize, t: &Theme) -> Line<'static> {
+    match graph::sparkline(points, width, 1, t).into_iter().next() {
+        Some((text, colors)) => Line::from(
+            std::iter::once(Span::styled(
+                format!("{label:5}"),
+                Style::default().fg(t.muted),
+            ))
+            .chain(
+                text.chars()
+                    .zip(colors)
+                    .map(|(c, col)| Span::styled(c.to_string(), Style::default().fg(col))),
+            )
+            .collect::<Vec<Span>>(),
+        ),
+        None => Line::from(vec![
+            Span::styled(format!("{label:5}"), Style::default().fg(t.muted)),
+            Span::styled("série en cours …", Style::default().fg(t.muted)),
+        ]),
+    }
+}
+
+/// Zone de recherche-épinglage (`/`) : tous les services et containers de la machine, filtre tapé.
+/// `Entrée` épingle la ligne courante (`*` = déjà épinglé), `Échap` ferme.
+fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
+    let t = &app.theme;
+    let width = 64u16.min(area.width.saturating_sub(2));
+    let height = 16u16.min(area.height.saturating_sub(2));
+    let inner = Rect {
+        x: area.x + area.width.saturating_sub(width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    };
+    Clear.render(inner, frame.buffer_mut());
+
+    let rows = app.picker_rows();
+    let visible = (height as usize).saturating_sub(3);
+    let start = (app.selected + 1).saturating_sub(visible);
+    let mut lines: Vec<Line> = rows
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+        .map(|(rank, &i)| {
+            let e = &app.entities[i];
+            let pinned = app.pinned.contains(&e.name);
+            Line::from(vec![
+                Span::styled(
+                    if pinned { "* " } else { "  " },
+                    Style::default().fg(t.accent),
+                ),
+                Span::styled(format!("{:<26}", e.name), Style::default().fg(t.ink)),
+                Span::styled(
+                    format!("{:<9}", format!("{:?}", e.status)),
+                    Style::default().fg(status_color(t, e.status)),
+                ),
+                Span::styled(
+                    format!("{:>5.1}% cpu", e.cpu_pct),
+                    Style::default().fg(t.ink),
+                ),
+            ])
+            .style(if rank == app.selected {
+                Style::default().bg(t.selected)
+            } else {
+                Style::default()
+            })
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "aucune entité ne correspond au filtre",
+            Style::default().fg(t.muted),
+        )));
+    }
+    if !app.pin_notice.is_empty() {
+        lines.push(Line::from(Span::styled(
+            app.pin_notice.clone(),
+            Style::default().fg(t.bad),
+        )));
+    }
+    lines.push(Line::from(vec![
+        Span::styled(
+            format!(" filtre {}  ", app.filter),
+            Style::default().fg(t.accent),
+        ),
+        Span::styled(
+            format!(
+                "Entrée = {} · Échap fermer · {}/{} cartes",
+                if app
+                    .picker_current()
+                    .is_some_and(|e| app.pinned.contains(&e.name))
+                {
+                    "désépingle"
+                } else {
+                    "épingle"
+                },
+                app.pinned.len(),
+                crate::app::PINS_MAX
+            ),
+            Style::default().fg(t.muted),
+        ),
+    ]));
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" épingler sur l'accueil ")
+                .title_style(Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
+        ),
+        inner,
+    );
+    frame.set_cursor_position(Position::new(inner.x + 8, inner.y));
 }
 
 fn render_list(frame: &mut Frame, area: Rect, app: &App) {
@@ -452,35 +764,16 @@ fn render_graph(frame: &mut Frame, area: Rect, app: &App) {
     };
     let ring = app.series.get(&name);
     let width = area.width.saturating_sub(2).saturating_sub(5) as usize;
-    let row = |label: &str, points: &[f64]| match graph::sparkline(points, width, 1, t)
-        .into_iter()
-        .next()
-    {
-        Some((text, colors)) => Line::from(
-            std::iter::once(Span::styled(
-                format!("{label:5}"),
-                Style::default().fg(t.muted),
-            ))
-            .chain(
-                text.chars()
-                    .zip(colors)
-                    .map(|(c, col)| Span::styled(c.to_string(), Style::default().fg(col))),
-            )
-            .collect::<Vec<Span>>(),
-        ),
-        None => Line::from(vec![
-            Span::styled(format!("{label:5}"), Style::default().fg(t.muted)),
-            Span::styled("série en cours …", Style::default().fg(t.muted)),
-        ]),
+    let points = |slot: usize| -> Vec<f64> {
+        ring.map(|r| r.iter().map(|p| p[slot]).collect())
+            .unwrap_or_default()
     };
-    let cpu: Vec<f64> = ring
-        .map(|r| r.iter().map(|p| p[0]).collect())
-        .unwrap_or_default();
-    let ram: Vec<f64> = ring
-        .map(|r| r.iter().map(|p| p[1]).collect())
-        .unwrap_or_default();
     frame.render_widget(
-        Paragraph::new(vec![row("cpu", &cpu), row("ram", &ram)]).block(
+        Paragraph::new(vec![
+            spark_row("cpu", &points(0), width, t),
+            spark_row("ram", &points(1), width, t),
+        ])
+        .block(
             Block::default()
                 .borders(Borders::ALL)
                 .title(format!(" graphe {name} ")),
@@ -520,17 +813,20 @@ fn render_journal(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-pub const KEYS: [&str; 10] = [
+pub const KEYS: [&str; 13] = [
     "q quitter",
     "j/k déplacer",
     "g/G premier/dernier",
-    "/ filtrer (Échap efface)",
-    "Entrée détail",
-    "Entrée lire les logs (Logs, Incidents)",
+    "/ rechercher + épingler (Entrée)",
+    "h accueil / liste",
+    "d désépingle tout",
+    "Échap fermer la recherche",
+    "Entrée détail, logs de la carte (accueil)",
     "Tab onglet",
     "s tri",
     "t thème",
     "r rafraîchir",
+    "? aide",
 ];
 
 fn render_help(frame: &mut Frame, area: Rect, app: &App) {
@@ -568,9 +864,9 @@ fn render_help(frame: &mut Frame, area: Rect, app: &App) {
 
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
+    // Une seule ligne : les touches de la vue, le reste est dans l'aide (`?`).
     let mut lines = vec![
-        "q quitter · j/k déplacer · Tab onglet · s tri · t thème · Entrée détail · ? aide"
-            .to_string(),
+        "q quitter · Tab onglet · s tri · t thème · h accueil · / épingler · ? aide".to_string(),
     ];
     // Sélecteur de thème en direct : le nom courant et les autres, tant que `t` est pressé.
     if app.theme_notice {
@@ -582,8 +878,11 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
             .join(" · ");
         lines = vec![format!("thème {}  →  suivant", app.theme.name), others];
     }
+    if !app.pin_notice.is_empty() && !app.filtering {
+        lines = vec![app.pin_notice.clone()];
+    }
     if app.filtering || !app.filter.is_empty() {
-        lines = vec![format!("/ {}  Échap efface", app.filter)];
+        lines = vec![format!("/ {}  Entrée épingle · Échap efface", app.filter)];
     }
     frame.render_widget(
         Paragraph::new(Text::from(
@@ -715,7 +1014,6 @@ fn fmt_uptime_secs(secs: u64) -> String {
         s => format!("{}d{}", s / 86_400, (s % 86_400) / 3600),
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1046,7 +1344,9 @@ mod tests {
             "s tri",
             "t thème",
             "r rafraîchir",
-            "/ filtrer",
+            "/ rechercher",
+            "h accueil",
+            "d désépingle",
         ] {
             assert!(screen.contains(key), "{key} : {screen}");
         }
@@ -1177,5 +1477,101 @@ mod tests {
         assert_eq!(ratio(Mem { used: 1, total: 0 }), 0.0);
         assert_eq!(gauge(&t, 10.0), t.good);
         assert_eq!(gauge(&t, 95.0), t.bad);
+    }
+
+    fn container(name: &str) -> Entity {
+        Entity {
+            net_bytes: Some(9_000),
+            write_bytes: Some(4_000),
+            ..service(name, 7.5, 20_000_000, Status::Running)
+        }
+    }
+
+    /// Accueil avec deux cartes épinglées : un service (sans compteur réseau) et un container.
+    fn app_epingle(names: &[&str]) -> App {
+        let mut app = App::new();
+        app.home = true;
+        app.entities = vec![service("nginx.service", 12.5, 36_700_160, Status::Running)];
+        app.entities.push(container("grafana"));
+        app.pinned = names.iter().map(|n| (*n).to_string()).collect();
+        app.series.insert(
+            "grafana".to_string(),
+            (0..60)
+                .map(|i| {
+                    [
+                        i as f64 % 30.0,
+                        20_000_000.0,
+                        i as f64 * 100.0,
+                        i as f64 * 50.0,
+                    ]
+                })
+                .collect(),
+        );
+        app.logs_open = Some("grafana".into());
+        app.set_logs("grafana", Ok(vec!["grafana: serving http".into()]));
+        app
+    }
+
+    #[test]
+    fn la_carte_epinglee_affiche_art_graphes_compteurs_et_logs() {
+        let app = app_epingle(&["nginx.service", "grafana"]);
+        let screen = screen(&app, 120, 40);
+        for expected in [
+            "nginx.service",
+            "grafana",
+            "|_  _|",  // ascii art nginx
+            "/  \\__", // ascii art grafana
+            "cpu   7.5%",
+            "net 5.8Ki/s",
+            "io  2.9Ki/s",
+            "pids 3",
+            "grafana: serving http",
+            "logs : j/k sur cette carte",
+        ] {
+            assert!(screen.contains(expected), "{expected} : {screen}");
+        }
+    }
+
+    #[test]
+    fn la_carte_d_un_service_sans_compteur_le_dit() {
+        let app = app_epingle(&["nginx.service"]);
+        let screen = screen(&app, 120, 40);
+        // Le service n'a ni compteur réseau ni compteur disque : la carte l'écrit, le graphe reste là.
+        assert!(screen.contains("net non mesuré"), "{screen}");
+        assert!(screen.contains("io  non mesuré"), "{screen}");
+        assert!(screen.contains("cpu  12.5%"), "{screen}");
+    }
+
+    #[test]
+    fn laccueil_vide_indique_la_recherche() {
+        let app = app_epingle(&[]);
+        let screen = screen(&app, 100, 30);
+        assert!(screen.contains("aucune carte épinglée"), "{screen}");
+        assert!(screen.contains("rechercher"), "{screen}");
+    }
+
+    #[test]
+    fn la_zone_de_recherche_liste_filtre_et_marque_les_epingles() {
+        let mut app = app_epingle(&["grafana"]);
+        app.picker = true;
+        app.filtering = true;
+        let zone = screen(&app, 100, 30);
+        assert!(zone.contains("épingler sur l'accueil"), "{zone}");
+        assert!(zone.contains("* grafana"), "{zone}");
+        assert!(zone.contains("nginx.service"), "{zone}");
+        assert!(zone.contains("épingle"), "{zone}");
+        app.filter = "nginx".into();
+        assert_eq!(app.picker_rows().len(), 1, "le filtre porte sur la zone");
+        let filtered = screen(&app, 100, 30);
+        assert!(filtered.contains("filtre nginx"), "{filtered}");
+    }
+
+    #[test]
+    fn laccueil_rend_sur_un_ecran_etroit() {
+        let app = app_epingle(&["nginx.service", "grafana", "un.autre.service"]);
+        for (w, h) in [(60, 18), (80, 24), (200, 60)] {
+            let s = screen(&app, w, h);
+            assert!(s.contains("dashtop") || s.contains("hôte"), "{w}x{h}");
+        }
     }
 }

@@ -31,4 +31,4 @@ expression: render(&app)
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-q quitter · j/k déplacer · Tab onglet · s tri · t thème · Entrée détail · ? aide
+q quitter · Tab onglet · s tri · t thème · h accueil · / épingler · ? aide

@@ -100,9 +100,33 @@ Journal de dashtop : `$XDG_STATE_HOME/dashtop/dashtop.log`.
 
 ## Clés
 
-`q` quitter · `j`/`k` (ou flèches) déplacer · `g`/`G` premier/dernier · `/` filtrer (Échap efface) ·
-`Entrée` détail, et lecture des logs dans les onglets Logs et Incidents · `Tab`/`Shift-Tab` onglet ·
-`s` tri · `t` thème (le pied liste les thèmes tant que `t` est pressé) · `r` rafraîchir · `?` aide.
+`q` quitter · `j`/`k` (ou flèches) déplacer · `g`/`G` premier/dernier · `/` rechercher et épingler ·
+`h` accueil / liste · `d` désépingle tout · `Entrée` détail, épingle dans la recherche, agrandit les
+logs de la carte à l'accueil (et lit les logs dans les onglets Logs et Incidents) · `Échap` ferme la
+recherche · `Tab`/`Shift-Tab` onglet · `s` tri · `t` thème (le pied liste les thèmes tant que `t` est
+pressé) · `r` rafraîchir · `?` aide.
+
+## Accueil et cartes
+
+L'app démarre sur l'accueil : les cartes épinglées. `/` ouvre la zone de recherche avec tous les
+services et containers de la machine, le filtre se tape directement, `Entrée` épingle la ligne courante
+(`*` = déjà épinglé), `Échap` referme. 8 cartes maximum, `h` bascule sur la liste des entités, `d` vide
+l'accueil. Les épinglages ne sont pas écrits dans la config.
+
+```
+┌ nginx.service ──────────────┐   ____       cpu  12.5%  ram 35.0Mi
+│   |_  _|                    │   |_  _|     net non mesuré  pids 4
+│  _|__|__                    │  _|__|__     io  2.1Ki/s
+│ cpu  ⡁⡁⡂⡂⡀⡀⢄⢂⢂⢂⢂⡁⡁⡂⡂⡀⡀  │
+│ net  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶  │
+│ io   ⠀⠀⠀⠀⠀⠀⡁⡂⡂⡀⡀⠀⠀⠀  │
+│ nginx[8123]: worker process  │
+└─────────────────────────────┘
+```
+
+Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
+chiffre. La carte sélectionnée est celle dont les logs sont lus (un seul `journalctl` à la fois) ;
+les autres cartes gardent les dernières lignes déjà lues.
 
 ## NixOS
 

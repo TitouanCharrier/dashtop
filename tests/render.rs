@@ -294,6 +294,7 @@ async fn ouverture_dun_log_ne_degrade_pas_le_framerate() {
     let cfg = dashtop::Config::default();
     let mut app = App::start(&cfg, SourceStatus::Ready);
     app.apply(snapshot());
+    app.home = false;
     app.tab = dashtop::app::Tab::Logs;
     app.toggle_logs();
     assert!(app.logs_open.is_some(), "Entrée ouvre le panneau");
@@ -403,4 +404,96 @@ fn rendu_stable_en_80x24_et_200x50() {
             assert!(s.contains(expected), "{w}x{h} — {expected} : {s}");
         }
     }
+}
+
+/// Le parcours demandé : `/` ouvre la recherche sur les services et containers actifs, `Entrée`
+/// épingle, l'accueil affiche la carte avec ses trois graphes et ses logs.
+#[test]
+fn la_recherche_epingle_puis_laccueil_affiche_la_carte() {
+    let (tick_tx, _tick_rx) = tokio::sync::mpsc::channel(4);
+    let mut app = dashtop::App::start(&dashtop::Config::default(), SourceStatus::Ready);
+    app.apply(snapshot());
+    app.entities.push(Entity {
+        kind: Kind::Container,
+        name: "grafana".into(),
+        unit: "9f1c".into(),
+        status: Status::Running,
+        cpu_pct: 4.0,
+        cpu_usage_usec: 10,
+        mem_bytes: 2048,
+        net_bytes: Some(5_000),
+        write_bytes: Some(900),
+        uptime: Some(Duration::from_secs(60)),
+        restarts: 0,
+        exit: None,
+        pids: 1,
+        labels: vec![],
+        source: "docker",
+    });
+    macro_rules! k {
+        ($c:expr) => {
+            dashtop::handle_key(&mut app, $c, KeyModifiers::NONE, &tick_tx)
+        };
+    }
+
+    assert!(app.home, "l'app démarre sur l'accueil");
+    let vide = screen(&app, 120, 40);
+    assert!(vide.contains("aucune carte épinglée"), "{vide}");
+
+    k!(KeyCode::Char('/'));
+    assert!(app.picker && app.filtering, "/ ouvre la zone de recherche");
+    let zone = screen(&app, 120, 40);
+    assert!(zone.contains("épingler sur l'accueil"), "{zone}");
+    assert!(
+        zone.contains("nginx.service") && zone.contains("grafana"),
+        "{zone}"
+    );
+
+    for c in ['g', 'r', 'a', 'f'] {
+        k!(KeyCode::Char(c));
+    }
+    assert_eq!(app.filter, "graf");
+    k!(KeyCode::Enter);
+    assert_eq!(app.pinned, ["grafana"], "Entrée épingle la ligne courante");
+    assert!(
+        app.picker,
+        "la zone reste ouverte pour épingler d'autres lignes"
+    );
+    k!(KeyCode::Esc);
+    assert!(
+        !app.picker && app.filter.is_empty(),
+        "Échap referme la zone"
+    );
+
+    assert_eq!(app.rows().len(), 1);
+    assert_eq!(
+        app.logs_open.as_deref(),
+        Some("9f1c"),
+        "la carte lit la sélection"
+    );
+    app.set_logs("9f1c", Ok(vec!["grafana: listening on :3000".into()]));
+    let carte = screen(&app, 120, 40);
+    for expected in [
+        "grafana",
+        "/  \\",
+        "cpu   4.0%",
+        "net",
+        "io",
+        "grafana: listening on :3000",
+    ] {
+        assert!(carte.contains(expected), "{expected} : {carte}");
+    }
+
+    k!(KeyCode::Enter);
+    assert!(app.detail, "Entrée agrandit les logs de la carte");
+    k!(KeyCode::Char('h'));
+    assert!(!app.home, "h rend la liste");
+    assert!(
+        screen(&app, 120, 40).contains("nom"),
+        "la liste reprend l'écran"
+    );
+    k!(KeyCode::Char('h'));
+    k!(KeyCode::Char('d'));
+    assert!(app.pinned.is_empty(), "d vide l'accueil");
+    assert!(screen(&app, 120, 40).contains("aucune carte épinglée"));
 }

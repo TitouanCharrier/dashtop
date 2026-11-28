@@ -131,11 +131,19 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
         match code {
             KeyCode::Char(c) => app.push_filter(c),
             KeyCode::Backspace => app.pop_filter(),
+            // Zone de recherche ouverte : les flèches changent de ligne sans toucher au filtre.
+            KeyCode::Down => app.move_picker(1),
+            KeyCode::Up => app.move_picker(-1),
             // Échap et Entrée quittent la saisie ; Entrée laisse le filtre en place.
             KeyCode::Esc => {
                 app.clear_filter();
                 app.filtering = false;
+                app.picker = false;
+                app.pin_notice.clear();
+                app.selected = 0;
             }
+            // Dans la zone de recherche, Entrée épingle la ligne courante et la zone reste ouverte.
+            KeyCode::Enter if app.picker => app.toggle_pin(),
             KeyCode::Enter => app.filtering = false,
             KeyCode::Tab => app.filtering = false,
             _ => {}
@@ -169,7 +177,15 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
             app.toggle_logs();
         }
         (KeyCode::Enter, _) => app.detail = !app.detail,
-        (KeyCode::Char('/'), _) => app.filtering = true,
+        // Recherche-épinglage : la zone s'ouvre sur `/`, se ferme sur Échap.
+        (KeyCode::Char('/'), _) => {
+            app.picker = true;
+            app.filtering = true;
+            app.selected = 0;
+        }
+        (KeyCode::Esc, _) if app.picker => app.picker = false,
+        (KeyCode::Char('h'), _) => app.toggle_home(),
+        (KeyCode::Char('d'), _) => app.clear_pins(),
         _ => {}
     }
 }

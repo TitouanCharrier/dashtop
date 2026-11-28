@@ -33,6 +33,8 @@ pub struct Entity {
     pub cpu_pct: f64,                 // échelle par cœur : 100.0 = un cœur saturé
     pub cpu_usage_usec: u64,          // compteur cumulatif brut, 0 si la source a déjà le %
     pub mem_bytes: u64,
+    pub net_bytes: Option<u64>,       // compteurs cumulatifs rx+tx et écriture ; None = la source
+    pub write_bytes: Option<u64>,     // n'a pas ce compteur (réseau par service) : rien d'inventé
     pub uptime: Option<Duration>,
     pub restarts: u32,
     pub exit: Option<ExitInfo>,       // code, oom_killed, fin (RFC 3339 brut)
@@ -115,9 +117,21 @@ tokio::main
 Tab / Shift-Tab : onglets  Services · Containers · Incidents · Logs
 ```
 
-- Clés : `q` quitter, `j/k` ou flèches, `g/G`, `/` filtre, `Enter` détail (logs dans l'onglet Logs
-  et Incidents), `Tab` onglet, `s` tri, `t` thème (le pied affiche le thème courant et les autres
-  tant que `t` est pressé), `r` rafraîchir, `?` aide. Souris en v2.
+- Clés : `q` quitter, `j/k` ou flèches, `g/G`, `/` recherche-épinglage (voir accueil), `h` accueil /
+  liste, `d` désépingle tout, `Enter` détail (logs dans l'onglet Logs et Incidents, logs agrandis de la
+  carte à l'accueil), `Tab` onglet, `s` tri, `t` thème (le pied affiche le thème courant et les autres
+  tant que `t` est pressé), `r` rafraîchir, `?` aide. Échap ferme la recherche. Souris en v2.
+- **Accueil (écran de départ, `h`)** : les entités épinglées en cartes, 2 colonnes, 8 max
+  (`PINS_MAX`), dans l'ordre d'épinglage. `/` ouvre la zone de recherche : tous les services et
+  containers de la machine, filtre tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme.
+  `d` vide l'accueil. Les épinglages vivent dans le processus, pas dans la config.
+- **Carte** : ascii art reconnaissable (mots-clés de nom, repli engrenage pour un service, caisson
+  pour un container), CPU % + RAM + pids, trois graphes braille (CPU, réseau, écriture disque), zone
+  de logs. La carte sélectionnée est celle que la boucle lit (un seul subprocess, Architecture.md) ;
+  les autres cartes gardent les dernières lignes déjà lues.
+- **Série par entité** : `[cpu %, RAM, réseau B/s, écriture B/s]`, anneau de 300 points ; les
+  octets/s sont la delta des compteurs cumulatifs sur l'écart entre deux échantillons, 0 tant que la
+  source n'a pas de compteur.
 - ratatui 0.29 couvre tout sans dépendance exotique. Le dégradé « btop » = interpolation linéaire
   entre deux couleurs selon la valeur (~15 lignes, pas un crate).
 - Icônes Nerd Font **optionnelles** avec repli ASCII : le rendu ne doit pas casser sur un terminal

@@ -80,8 +80,23 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 - [x] README : install, groupes `docker` / `wheel`/`systemd-journal`, limites connues
 - [ ] Critère : binaire musl exécutable sur une Debian/Alpine vierge
 
+## 9. Accueil épinglable
+
+- [x] `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre tapé,
+      flèches, `Entrée` épingle (8 cartes max, refus affiché à l'écran), `Échap` ferme
+- [x] Écran d'accueil (`h`, écran de départ) : les cartes épinglées en deux colonnes, dans l'ordre
+      d'épinglage ; `d` vide l'accueil ; une entité épinglée qui part laisse sa carte partir
+- [x] Carte : ascii art reconnaissable (nginx, postgres, docker, grafana…, repli engrenage/caisson),
+      CPU %, RAM, pids, trois graphes braille (CPU, réseau, écriture disque), zone de logs
+- [x] Compteurs réseau et écriture disque par entité (`io.stat`, `/proc/<pid>/io`, `networks` et `blkio`
+      de l'API) : les octets/s sont la delta entre deux échantillons, `non mesuré` quand la source n'a
+      pas le compteur (le réseau n'existe pas par service)
+- [x] Logs : la carte sélectionnée est lue par la boucle (un seul subprocess), les autres cartes gardent
+      les dernières lignes déjà lues ; `Entrée` agrandit les logs de la carte
+- [x] Critère : accueil rendu en 60×18, 80×24 et 200×60 sans panic, grille de cartes bornée
+
 ## Différé (v2+)
+
 - [ ] GPU via `nvml-wrapper` (exige `libnvidia-ml` sur l'hôte)
-- [ ] Net/disque par entité
 - [ ] Support souris
 - [ ] Actions restart/stop — flag + confirmation, seulement si besoin réel
