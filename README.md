@@ -100,10 +100,14 @@ Journal de dashtop : `$XDG_STATE_HOME/dashtop/dashtop.log`.
 
 ## Clés
 
-`q` quitter · `j`/`k` (ou flèches) carte sélectionnée · `g`/`G` première/dernière · `/` rechercher et
-épingler · `d` désépingle tout · `Entrée` épingle dans la recherche, agrandit les logs de la carte ·
-`Échap` ferme la recherche · `s` tri (ordre de la recherche) · `t` thème (le pied liste les thèmes tant
-que `t` est pressé) · `r` rafraîchir · `?` aide.
+`q` quitter · `↑↓` (ou `j`/`k`) rangée de cartes · `←→` (ou `h`/`l`) colonne · `g`/`G`
+première/dernière carte · `/` rechercher et épingler · `d` désépingle tout · `Entrée` épingle dans la
+recherche, ouvre la carte en grand · `Échap` ferme · `s` tri (ordre de la recherche) · `t` thème (le
+pied liste les thèmes tant que `t` est pressé) · `r` rafraîchir · `?` aide.
+
+**Carte en grand** (`Entrée`) : la carte sélectionnée occupe tout l'écran sous le header, les autres
+sont effacées. `j`/`k` ligne par ligne, `g`/`G` haut/bas du flux, `/` chercher dans les logs, `n`/`N`
+correspondance suivante et précédente, `h`/`l` changer de carte sans fermer, `Entrée` ou `Échap` refermer.
 
 ## Cartes épinglées
 
@@ -115,10 +119,11 @@ de la machine, le filtre se tape directement, `Entrée` épingle la ligne couran
 ┌ nginx.service ──────────────┐   ____       cpu  12.5%  ram 35.0Mi
 │   |_  _|                    │   |_  _|     net non mesuré  pids 4
 │  _|__|__                    │  _|__|__     io  2.1Ki/s
-│ cpu  ⡁⡁⡂⡂⡀⡀⢄⢂⢂⢂⢂⡁⡁⡂⡂⡀⡀  │
-│ net  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶  │
-│ io   ⠀⠀⠀⠀⠀⠀⡁⡂⡂⡀⡀⠀⠀⠀  │
-│ nginx[8123]: worker process  │
+│ cpu  ⣀⣀⣰⣸⣼⣿⣿⣿⣀⣰⣸⣼⣿⣿⣿  │
+│ net  ⣀⣀⣀⣠⣰⣰⣰⣼⣼⣼⣾⣿⣿⣿  │
+│ io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀  │
+│─────────────────────────────│
+│ nginx[8123]: worker process │
 └─────────────────────────────┘
 ```
 

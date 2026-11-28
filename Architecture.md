@@ -114,20 +114,26 @@ tokio::main
 ┌ header : hôte, load, CPU total et nombre de cœurs, RAM + jauge, uptime, [systemd ✓ docker ✓]
 │          swap, disque, CPU et RAM du processus dashtop
 ├ cartes : les entités épinglées, 2 colonnes, 8 max (nom | statut | CPU | RAM | uptime | restarts,
-│          trois graphes braille, zone de logs)                          (j/k, Entrée agrandit les logs)
-└ logs : la carte sélectionnée, `Entrée` (journalctl / container_logs, un seul subprocess)
+│          trois graphes braille, règle, zone de logs)   (↑↓ rangée, ←→ colonne, Entrée en grand)
+└ carte en grand : la sélection seule, header conservé, logs défilés (j/k, g/G, /, n/N)
 ```
 
 - **Les seuls graphes de l'écran sont dans les cartes** : aire braille U+2800 **remplie du bas jusqu'au
-  niveau** (le modèle de btop, ni blocs ni ligne de points), un échantillon par demi-colonne, et une
-  couleur du dégradé par colonne, prise de la hauteur de la colonne. Le panneau « cœurs » (barres par
-  cœur) et le panneau « graphe » de la sélection sont retirés : le header donne le CPU total et le
-  nombre de cœurs.
+  niveau** (le modèle de btop, ni blocs ni ligne de points), un échantillon par demi-colonne. La couleur
+  vient de la **hauteur de la cellule**, bornée par la valeur de la colonne : un caractère braille porte
+  une seule couleur, donc la teinte change d'une rangée à l'autre — vert en bas, orange au milieu, rouge
+  en haut, et une colonne basse reste verte du bas en haut. Le panneau « cœurs » (barres par cœur) et le
+  panneau « graphe » de la sélection sont retirés : le header donne le CPU total et le nombre de cœurs.
+- **Règle** : une ligne de traits sépare les graphes des logs, dans la carte et dans la carte agrandie.
 
-- Clés : `q` quitter, `j/k` ou flèches, `g/G`, `/` recherche-épinglage, `d` désépingle tout, `Enter`
-  agrandit les logs de la carte (épingle dans la recherche), `s` tri (ordre de la recherche), `t` thème
-  (le pied affiche le thème courant et les autres tant que `t` est pressé), `r` rafraîchir, `?` aide.
-  Échap ferme la recherche. Souris en v2.
+- Clés : `q` quitter, `↑↓` (`j/k`) rangée de cartes, `←→` (`h/l`) colonne, `g/G` première/dernière,
+  `/` recherche-épinglage, `d` désépingle tout, `Entrée` épingle dans la recherche / ouvre la carte en
+  grand, `s` tri (ordre de la recherche), `t` thème (le pied affiche le thème courant et les autres tant
+  que `t` est pressé), `r` rafraîchir, `?` aide. Échap ferme la recherche et la carte en grand. Souris en v2.
+- **Carte en grand** (`Entrée`) : la sélection occupe tout le corps, les autres cartes sont effacées, le
+  header reste (les stats de l'hôte et le changement de carte). Logs : fenêtre défilée par `j`/`k`,
+  `g`/`G` en haut/bas du flux, recherche `/` surlignée (`warn` + gras), `n`/`N` suivent les
+  correspondances. Le nombre de lignes lues reste borné (`logs::MAX_LINES`) : c'est une fenêtre, pas un pager.
 - **Vue unique** : les entités épinglées en cartes, 2 colonnes, 8 max (`PINS_MAX`), dans l'ordre
   d'épinglage. `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre
   tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
@@ -212,7 +218,7 @@ src/source/mod.rs  trait Source, SourceStatus, fusion
 src/source/systemd.rs   zbus : `ListUnits` + `Properties.GetAll`
 src/source/docker.rs    bollard : list, inspect, stats, logs, events
 src/ui/mod.rs      render(frame, &App) : header (système + processus dashtop), cartes, logs, recherche
-src/ui/graph.rs    sparkline braille + dégradé par colonne
+src/ui/graph.rs    aires braille + dégradé par rangée (couleur par cellule)
 src/ui/theme.rs    palettes de bashtop + `[themes]` -> Style (`ramp` = dégradé par la teinte)
 src/config.rs      serde, XDG, fusion CLI > config > défauts
 tests/             fixtures cgroup + JSON Docker, snapshots insta

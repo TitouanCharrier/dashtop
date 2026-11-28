@@ -122,6 +122,22 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
       niveau), dégradé du thème pris de la hauteur de chaque colonne
 - [x] Critère : le header tient en 6 lignes et ses stats tiennent en 80 colonnes
 
+## 12. Carte en grand, navigation et logs
+
+- [x] `↑↓` (`j`/`k`) sautent une **rangée** de cartes (la grille a deux colonnes), `←→` (`h`/`l`) une
+      colonne : les flèches ne font plus la même chose que `h`/`l`
+- [x] `Entrée` ouvre **la carte sélectionnée en grand** : les autres cartes sont effacées, le header est
+      conservé, les graphes prennent 2 rangées par série ; `Entrée` ou `Échap` la referme
+- [x] Navigation dans les logs de la carte en grand : `j`/`k` ligne par ligne, `g`/`G` en haut / en bas du
+      flux, fenêtre bornée à `logs::MAX_LINES` (une fenêtre, pas un pager)
+- [x] Recherche dans les logs : `/` ouvre la saisie, la ligne porteuse est surlignée, `n`/`N` suivent la
+      correspondance suivante et précédente, le titre de la zone compte les correspondances
+- [x] Règle de traits entre les graphes et les logs, dans la carte comme dans la carte agrandie
+- [x] Couleur des points par **rangée** et non par colonne : un caractère braille ne porte qu'une seule
+      couleur (comme btop), donc la teinte change d'une rangée à l'autre — vert en bas, orange au milieu,
+      rouge en haut, colonne basse entièrement verte
+- [x] Critère : 143 tests, fmt + clippy `-D warnings`, snapshots par état (cartes, carte en grand)
+
 ## Différé (v2+)
 
 - [ ] GPU via `nvml-wrapper` (exige `libnvidia-ml` sur l'hôte)

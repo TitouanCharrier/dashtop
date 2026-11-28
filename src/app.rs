@@ -26,7 +26,8 @@ pub struct App {
     pub filter: String,
     /// Saisie de filtre en cours : les touches vont dans `filter`, plus dans les cartes.
     pub filtering: bool,
-    /// Logs de la carte sélectionnée en grand (`Entrée`) ; fermé, chaque carte garde sa zone.
+    /// Carte sélectionnée en grand (`Entrée`) : tout le corps, les autres cartes effacées, le header
+    /// conserve. Les logs y tiennent la place du bas.
     pub detail: bool,
     /// Aide clavier affichée (`?`).
     pub help: bool,
@@ -36,6 +37,12 @@ pub struct App {
     pub log_lines: Vec<String>,
     /// Raison affichée quand la lecture échoue : jamais un panic, jamais une liste vide muette.
     pub log_error: Option<String>,
+    /// Première ligne rendue dans la carte agrandie (`j`/`k`, `g`/`G`, `n`/`N`).
+    pub log_scroll: usize,
+    /// Recherche tapée dans les logs de la carte agrandie (`/`).
+    pub log_query: String,
+    /// Saisie de la recherche de logs en cours : les touches vont dans `log_query`.
+    pub log_search: bool,
     /// Dernières lignes lues par unité, gardées entre deux sélections : les cartes non
     /// sélectionnées affichent ce qu'elles ont déjà eu, jamais du vide muet.
     pub card_logs: HashMap<String, Vec<String>>,
@@ -84,6 +91,9 @@ impl App {
             logs_open: None,
             log_lines: Vec::new(),
             log_error: None,
+            log_scroll: 0,
+            log_query: String::new(),
+            log_search: false,
             card_logs: HashMap::new(),
             series: HashMap::new(),
             counters: HashMap::new(),
@@ -242,6 +252,8 @@ impl App {
             .map(|i| &self.entities[i])
     }
 
+    /// Changement de carte : `delta` cartes dans l'ordre d'épinglage. La grille a deux colonnes,
+    /// `j`/`k` donnent donc un pas de 2 (rangée), `h`/`l` un pas de 1 (colonne).
     pub fn move_selection(&mut self, delta: isize) {
         let len = self.rows().len() as isize;
         if len == 0 {
@@ -272,6 +284,8 @@ impl App {
                 self.card_logs.insert(unit.to_string(), lines.clone());
                 self.log_lines = lines;
                 self.log_error = None;
+                // Un flux plus court que la position courante ne laisse pas une fenêtre vide.
+                self.log_scroll = self.log_scroll.min(self.log_lines.len().saturating_sub(1));
             }
             Err(reason) => self.log_error = Some(reason),
         }
@@ -285,6 +299,59 @@ impl App {
             self.logs_open = unit;
             self.log_lines.clear();
             self.log_error = None;
+            self.log_scroll = 0;
+        }
+    }
+
+    /// Indices des lignes lues qui portent la recherche (insensible à la casse).
+    pub fn log_matches(&self) -> Vec<usize> {
+        let needle = self.log_query.to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        self.log_lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.to_lowercase().contains(&needle))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// `Entrée` : la carte sélectionnée en grand, les autres effacées, le header conservé.
+    /// L'ouverture se place en bas du flux, là où le journal s'écrit.
+    pub fn toggle_detail(&mut self) {
+        self.detail = !self.detail;
+        if self.detail {
+            self.log_scroll = self.log_lines.len().saturating_sub(1);
+        }
+    }
+
+    /// `j`/`k` dans la carte agrandie : une ligne de plus, une ligne de moins.
+    pub fn scroll_logs(&mut self, delta: isize) {
+        let max = self.log_lines.len().saturating_sub(1) as isize;
+        self.log_scroll = (self.log_scroll as isize + delta).clamp(0, max) as usize;
+    }
+
+    /// `g`/`G` dans la carte agrandie : haut / bas du flux lu.
+    pub fn jump_logs(&mut self, bottom: bool) {
+        self.log_scroll = if bottom {
+            self.log_lines.len().saturating_sub(1)
+        } else {
+            0
+        };
+    }
+
+    /// `n`/`N` : ligne suivante / précédente qui porte la recherche. Sans correspondance, le
+    /// défilement ne bouge pas : c'est le panneau qui le dit.
+    pub fn jump_log_match(&mut self, forward: bool) {
+        let hits = self.log_matches();
+        let next = if forward {
+            hits.iter().find(|&&i| i > self.log_scroll)
+        } else {
+            hits.iter().rev().find(|&&i| i < self.log_scroll)
+        };
+        if let Some(&i) = next {
+            self.log_scroll = i;
         }
     }
 
@@ -688,5 +755,67 @@ mod tests {
         app.clear_pins();
         assert!(app.pinned.is_empty() && app.rows().is_empty());
         assert_eq!(app.logs_open, None);
+    }
+
+    /// Carte agrandie : le défilement reste dans le flux, la recherche se suit ligne à ligne.
+    #[test]
+    fn les_logs_se_parcourent_et_se_cherchent() {
+        let mut app = App::new();
+        app.logs_open = Some("a".into());
+        app.set_logs(
+            "a",
+            Ok(vec![
+                "démarrage".into(),
+                "ERR une".into(),
+                "point".into(),
+                "err deux".into(),
+            ]),
+        );
+        app.jump_logs(true);
+        assert_eq!(app.log_scroll, 3, "G en bas du flux");
+        app.jump_logs(false);
+        assert_eq!(app.log_scroll, 0, "g en haut du flux");
+        app.scroll_logs(-1);
+        assert_eq!(app.log_scroll, 0, "jamais avant la première ligne");
+        app.log_query = "err".into();
+        assert_eq!(app.log_matches(), vec![1, 3], "insensible à la casse");
+        app.jump_log_match(true);
+        assert_eq!(app.log_scroll, 1);
+        app.jump_log_match(true);
+        assert_eq!(app.log_scroll, 3, "n : correspondance suivante");
+        app.jump_log_match(false);
+        assert_eq!(app.log_scroll, 1, "N : correspondance précédente");
+        app.log_query = "absent".into();
+        app.jump_log_match(true);
+        assert_eq!(app.log_scroll, 1, "aucune correspondance : rien ne bouge");
+    }
+
+    /// `Entrée` ouvre la carte en grand posée en bas du flux, et la referme sans rien effacer.
+    #[test]
+    fn entree_ouvre_la_carte_en_grand_en_bas_du_flux() {
+        let mut app = App::new();
+        app.logs_open = Some("a".into());
+        app.set_logs("a", Ok(vec!["une".into(), "deux".into()]));
+        app.toggle_detail();
+        assert!(app.detail);
+        assert_eq!(
+            app.log_scroll, 1,
+            "l ouverture se place là où le journal s écrit"
+        );
+        app.toggle_detail();
+        assert!(!app.detail);
+        assert_eq!(app.log_lines.len(), 2, "les lignes restent lues");
+    }
+
+    /// Un flux plus court que la position courante ne laisse pas la fenêtre de logs vide.
+    #[test]
+    fn le_defilement_suivant_la_longueur_du_flux_lu() {
+        let mut app = App::new();
+        app.logs_open = Some("a".into());
+        app.set_logs("a", Ok((0..100).map(|i| format!("ligne {i}")).collect()));
+        app.jump_logs(true);
+        assert_eq!(app.log_scroll, 99);
+        app.set_logs("a", Ok(vec!["une".into()]));
+        assert_eq!(app.log_scroll, 0);
     }
 }

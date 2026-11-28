@@ -155,13 +155,51 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
         app.theme_notice = false;
     }
 
+    // Saisie de la recherche dans les logs de la carte agrandie (`/`) : les caractères y vont.
+    if app.log_search {
+        match code {
+            KeyCode::Char(c) => app.log_query.push(c),
+            KeyCode::Backspace => {
+                app.log_query.pop();
+            }
+            KeyCode::Esc => {
+                app.log_query.clear();
+                app.log_search = false;
+            }
+            // Entrée : la saisie se ferme, le défilement se place sur la première correspondance.
+            KeyCode::Enter => {
+                app.log_search = false;
+                app.jump_logs(false);
+                app.jump_log_match(true);
+            }
+            _ => {}
+        }
+        return;
+    }
+
     match (code, modifiers) {
         (KeyCode::Char('q'), _) => app.running = false,
-        (KeyCode::Char('j') | KeyCode::Down, _) => app.move_selection(1),
-        (KeyCode::Char('k') | KeyCode::Up, _) => app.move_selection(-1),
-        (KeyCode::Char('g'), KeyModifiers::NONE) => app.jump(true),
+        // Carte agrandie : `j`/`k` parcourent les logs ; dans la grille, ils changent de carte.
+        (KeyCode::Char('j') | KeyCode::Down, _) if app.detail => app.scroll_logs(1),
+        (KeyCode::Char('k') | KeyCode::Up, _) if app.detail => app.scroll_logs(-1),
+        // Grille, 2 colonnes : ↑↓ sautent une rangée (deux cartes), ←→ une colonne.
+        (KeyCode::Char('j') | KeyCode::Down, _) => app.move_selection(2),
+        (KeyCode::Char('k') | KeyCode::Up, _) => app.move_selection(-2),
+        (KeyCode::Char('h') | KeyCode::Left, _) => app.move_selection(-1),
+        (KeyCode::Char('l') | KeyCode::Right, _) => app.move_selection(1),
+        (KeyCode::Char('g'), KeyModifiers::NONE) | (KeyCode::PageUp, _) if app.detail => {
+            app.jump_logs(false)
+        }
+        (KeyCode::Char('G') | KeyCode::PageDown, _) if app.detail => app.jump_logs(true),
+        (KeyCode::Char('g'), KeyModifiers::NONE) | (KeyCode::Char('g'), KeyModifiers::CONTROL) => {
+            app.jump(true)
+        }
         (KeyCode::Char('G') | KeyCode::PageDown, _) => app.jump(false),
-        (KeyCode::Char('g'), KeyModifiers::CONTROL) | (KeyCode::PageUp, _) => app.jump(true),
+        (KeyCode::PageUp, _) => app.jump(true),
+        // Recherche dans les logs de la carte agrandie : `/`, `n`/`N` suivent les correspondances.
+        (KeyCode::Char('/'), _) if app.detail => app.log_search = true,
+        (KeyCode::Char('n'), _) if app.detail => app.jump_log_match(true),
+        (KeyCode::Char('N'), _) if app.detail => app.jump_log_match(false),
         (KeyCode::Char('s'), _) => app.cycle_sort(),
         (KeyCode::Char('t'), _) => app.cycle_theme(),
         (KeyCode::Char('r'), _) => {
@@ -169,14 +207,15 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
             let _ = tick.try_send(());
         }
         (KeyCode::Char('?'), _) => app.help = !app.help,
-        // `Entrée` agrandit les logs de la carte sélectionnée, les remet à leur taille de carte.
-        (KeyCode::Enter, _) => app.detail = !app.detail,
+        // `Entrée` : la carte sélectionnée en grand, les autres effacées, le header conservé.
+        (KeyCode::Enter, _) => app.toggle_detail(),
         // Recherche-épinglage : la zone s'ouvre sur `/`, se ferme sur Échap.
         (KeyCode::Char('/'), _) => {
             app.picker = true;
             app.filtering = true;
             app.selected = 0;
         }
+        (KeyCode::Esc, _) if app.detail => app.detail = false,
         (KeyCode::Esc, _) if app.picker => app.picker = false,
         (KeyCode::Char('d'), _) => app.clear_pins(),
         _ => {}

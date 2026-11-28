@@ -247,14 +247,10 @@ fn render_matrix(frame: &mut Frame, area: Rect, rows: &[(Color, String)], t: &Th
     );
 }
 
-/// La vue unique : les cartes épinglées. `Entrée` agrandit les logs de la carte sélectionnée.
+/// La vue unique : les cartes épinglées. `Entrée` ouvre la carte sélectionnée en grand.
 fn render_body(frame: &mut Frame, area: Rect, app: &App) {
     if app.detail {
-        // 60 % : assez pour le badge, les compteurs et les trois courbes de la carte.
-        let [cards, logs] =
-            Layout::vertical([Constraint::Percentage(60), Constraint::Min(4)]).areas(area);
-        render_home(frame, cards, app);
-        render_logs(frame, logs, app);
+        render_detail(frame, area, app);
     } else {
         render_home(frame, area, app);
     }
@@ -300,13 +296,9 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
     }
 }
 
-/// Carte épinglée : ascii art + compteurs, trois graphes (CPU, réseau, écriture disque), logs.
-fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: bool) {
-    let t = &app.theme;
-    let Some(e) = app.entities.get(idx) else {
-        return;
-    };
-    let card = Block::default()
+/// Cadre de la carte : titre = nom · source · état, bordure accentuée sur la carte sélectionnée.
+fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
+    Block::default()
         .borders(Borders::ALL)
         .title(format!(" {} · {} · {} ", e.name, e.source, status_cell(e)))
         .title_style(
@@ -314,28 +306,78 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
                 .fg(status_color(t, e.status))
                 .add_modifier(Modifier::BOLD),
         )
-        .border_style(Style::default().fg(if selected { t.accent } else { t.muted }));
+        .border_style(Style::default().fg(if selected { t.accent } else { t.muted }))
+}
+
+/// Carte épinglée : compteurs, trois graphes (CPU, réseau, écriture disque), règle, logs.
+fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: bool) {
+    let t = &app.theme;
+    let Some(e) = app.entities.get(idx) else {
+        return;
+    };
+    let card = card_block(e, t, selected);
     let inner = card.inner(area);
     frame.render_widget(card, area);
-    if inner.height < 4 || inner.width < 14 {
+    if inner.height < 5 || inner.width < 14 {
         return;
     }
-    let [head, graphs, logs] = Layout::vertical([
+    let [head, graphs, rule, logs] = Layout::vertical([
         Constraint::Length(3),
         Constraint::Length(3),
+        Constraint::Length(1),
         Constraint::Min(1),
     ])
     .areas(inner);
 
-    let (ring, art) = (&app.series.get(&e.name), badge::badge(&e.name, e.kind));
+    render_card_head(frame, head, app, e);
+    render_card_graphs(frame, graphs, app, e, 1);
+    render_rule(frame, rule, t);
+    render_card_logs(frame, logs, app, e);
+}
+
+/// Carte sélectionnée en grand (`Entrée`) : tout le corps, les autres cartes effacées, le header
+/// conservé. Les graphes prennent de la hauteur, les logs prennent le bas et se parcourent.
+fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
+    let t = &app.theme;
+    let Some(idx) = app.rows().into_iter().nth(app.selected) else {
+        render_home(frame, area, app);
+        return;
+    };
+    let e = &app.entities[idx];
+    let card = card_block(e, t, true);
+    let inner = card.inner(area);
+    frame.render_widget(card, area);
+    if inner.height < 9 || inner.width < 14 {
+        return;
+    }
+    let [head, graphs, rule, logs] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Length(6),
+        Constraint::Length(1),
+        Constraint::Min(3),
+    ])
+    .areas(inner);
+
+    render_card_head(frame, head, app, e);
+    render_card_graphs(frame, graphs, app, e, 2);
+    render_rule(frame, rule, t);
+    render_logs(frame, logs, app);
+}
+
+/// Le haut de la carte : ascii art du badge et compteurs cpu/ram/net/io, pids, restarts.
+fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
+    let t = &app.theme;
+    let art = badge::badge(&e.name, e.kind);
     let points = |slot: usize| -> Vec<f64> {
-        ring.map(|r| r.iter().map(|p| p[slot]).collect())
+        app.series
+            .get(&e.name)
+            .map(|r| r.iter().map(|p| p[slot]).collect())
             .unwrap_or_default()
     };
     let rate = |slot: usize| fmt_bytes(points(slot).last().copied().unwrap_or(0.0) as u64);
 
     // Le badge ne joue que si la carte est assez large : sinon les compteurs prennent tout.
-    let badge_w = if inner.width >= 34 { 13 } else { 0 };
+    let badge_w = if head.width >= 34 { 13 } else { 0 };
     let [art_area, stats_area] =
         Layout::horizontal([Constraint::Length(badge_w), Constraint::Min(1)]).areas(head);
     frame.render_widget(
@@ -384,21 +426,44 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
         .style(Style::default().fg(t.ink)),
         stats_area,
     );
+}
 
-    let width = (inner.width as usize).saturating_sub(5);
+/// Les graphes de la carte : `rows` rangées de points braille par série (CPU, réseau, écriture).
+fn render_card_graphs(frame: &mut Frame, graphs: Rect, app: &App, e: &Entity, rows: usize) {
+    let t = &app.theme;
+    let points = |slot: usize| -> Vec<f64> {
+        app.series
+            .get(&e.name)
+            .map(|r| r.iter().map(|p| p[slot]).collect())
+            .unwrap_or_default()
+    };
+    let width = (graphs.width as usize).saturating_sub(5);
+    let lines: Vec<Line> = [("cpu", 0), ("net", 2), ("io", 3)]
+        .iter()
+        .flat_map(|(label, slot)| bar_block(label, &points(*slot), width, rows, t))
+        .collect();
+    frame.render_widget(Paragraph::new(lines), graphs);
+}
+
+/// La règle qui sépare les graphes des logs, dans la carte comme dans la carte agrandie.
+fn render_rule(frame: &mut Frame, area: Rect, t: &Theme) {
+    if area.width == 0 {
+        return;
+    }
     frame.render_widget(
-        Paragraph::new(vec![
-            bar_row("cpu", &points(0), width, t),
-            bar_row("net", &points(2), width, t),
-            bar_row("io", &points(3), width, t),
-        ]),
-        graphs,
+        Paragraph::new(Line::from(Span::styled(
+            "─".repeat(area.width as usize),
+            Style::default().fg(t.muted),
+        ))),
+        area,
     );
+}
 
-    // Logs : la carte sélectionnée lit, les autres gardent les dernières lignes déjà lues.
+/// Logs de la carte, en petit : la sélection lit, les autres gardent les dernières lignes lues.
+fn render_card_logs(frame: &mut Frame, logs: Rect, app: &App, e: &Entity) {
+    let t = &app.theme;
     let unit = e.unit.as_str();
-    let cached = app.card_logs.get(unit);
-    let shown: Vec<Line> = match cached {
+    let shown: Vec<Line> = match app.card_logs.get(unit) {
         Some(lines) if !lines.is_empty() => lines
             .iter()
             .rev()
@@ -422,7 +487,7 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
             }),
         ))],
         _ => vec![Line::from(Span::styled(
-            "logs : j/k sur cette carte",
+            "logs : Entrée sur cette carte",
             Style::default().fg(t.muted),
         ))],
     };
@@ -440,26 +505,42 @@ fn trim_line(line: &str, width: u16) -> String {
     cut
 }
 
-/// Ligne de graphe en aire braille avec son étiquette : cpu, net, io dans la carte.
-fn bar_row(label: &str, points: &[f64], width: usize, t: &Theme) -> Line<'static> {
-    match graph::bars(points, width, 1, t).into_iter().next() {
-        Some((text, colors)) => Line::from(
-            std::iter::once(Span::styled(
-                format!("{label:5}"),
-                Style::default().fg(t.muted),
-            ))
-            .chain(
-                text.chars()
-                    .zip(colors)
-                    .map(|(c, col)| Span::styled(c.to_string(), Style::default().fg(col))),
-            )
-            .collect::<Vec<Span>>(),
-        ),
-        None => Line::from(vec![
+/// Graphe en aire braille avec son étiquette : `height` rangées de points pour la série.
+fn bar_block(
+    label: &str,
+    points: &[f64],
+    width: usize,
+    height: usize,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let rows = graph::bars(points, width, height, t);
+    if rows.is_empty() {
+        return vec![Line::from(vec![
             Span::styled(format!("{label:5}"), Style::default().fg(t.muted)),
             Span::styled("série en cours …", Style::default().fg(t.muted)),
-        ]),
+        ])];
     }
+    rows.into_iter()
+        .enumerate()
+        .map(|(row, (text, colors))| {
+            Line::from(
+                std::iter::once(Span::styled(
+                    if row == 0 {
+                        format!("{label:5}")
+                    } else {
+                        " ".repeat(5)
+                    },
+                    Style::default().fg(t.muted),
+                ))
+                .chain(
+                    text.chars()
+                        .zip(colors)
+                        .map(|(c, col)| Span::styled(c.to_string(), Style::default().fg(col))),
+                )
+                .collect::<Vec<Span>>(),
+            )
+        })
+        .collect()
 }
 
 /// Zone de recherche-épinglage (`/`) : tous les services et containers de la machine, filtre tapé.
@@ -566,11 +647,16 @@ fn status_cell(e: &Entity) -> String {
     }
 }
 
-/// Panneau de logs : lignes lues, chargement, ou raison de l'échec. Jamais vide et muet.
+/// Logs de la carte agrandie : fenêtre défilée par `j`/`k` et `g`/`G`, recherche surlignée (`/`,
+/// `n`/`N`). Jamais muet : « chargement … » ou la raison de l'échec.
 fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     let unit = app.logs_open.clone().unwrap_or_default();
-    let lines = match &app.log_error {
+    let needle = app.log_query.to_lowercase();
+    let hits = app.log_matches().len();
+    let total = app.log_lines.len();
+    let height = area.height.saturating_sub(2) as usize;
+    let lines: Vec<Line> = match &app.log_error {
         Some(reason) => vec![Line::from(Span::styled(
             reason.clone(),
             Style::default().fg(t.bad),
@@ -582,27 +668,50 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
         None => app
             .log_lines
             .iter()
-            .map(|l| Line::from(Span::styled(l.clone(), Style::default().fg(t.ink))))
+            .skip(app.log_scroll)
+            .take(height)
+            .map(|l| {
+                let hit = !needle.is_empty() && l.to_lowercase().contains(&needle);
+                Line::from(Span::styled(
+                    l.clone(),
+                    Style::default()
+                        .fg(if hit { t.warn } else { t.ink })
+                        .add_modifier(if hit {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ))
+            })
             .collect(),
     };
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(format!(" logs {unit} ")),
+    let title = match (app.log_query.is_empty(), total) {
+        (true, 0) => format!(" logs {unit} "),
+        (true, _) => format!(" logs {unit} · ligne {}/{} ", app.log_scroll + 1, total),
+        (false, _) => format!(
+            " logs {unit} · {} pour « {needle} » ",
+            if hits == 0 {
+                "aucune ligne".to_string()
+            } else {
+                hits.to_string()
+            }
         ),
+    };
+    frame.render_widget(
+        Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(title)),
         area,
     );
 }
 
-pub const KEYS: [&str; 11] = [
+pub const KEYS: [&str; 12] = [
     "q quitter",
-    "j/k carte sélectionnée",
+    "j k ↑↓ : rangée de cartes · h l ←→ : colonne",
     "g/G première/dernière carte",
+    "Entrée carte en grand · Échap la referme",
     "/ rechercher + épingler (Entrée)",
     "d désépingle tout",
-    "Échap fermer la recherche",
-    "Entrée logs de la carte en grand",
+    "carte en grand : j/k ligne, g/G haut/bas",
+    "carte en grand : / chercher, n/N suit",
     "s tri (ordre de la recherche)",
     "t thème",
     "r rafraîchir",
@@ -621,7 +730,7 @@ fn render_help(frame: &mut Frame, area: Rect, app: &App) {
         Style::default().fg(t.muted),
     )));
 
-    let width = 34u16.min(area.width.saturating_sub(2));
+    let width = 40u16.min(area.width.saturating_sub(2));
     let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
     let inner = Rect {
         x: area.x + (area.width.saturating_sub(width)) / 2,
@@ -645,8 +754,11 @@ fn render_help(frame: &mut Frame, area: Rect, app: &App) {
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     // Une seule ligne : les touches de la vue, le reste est dans l'aide (`?`).
-    let mut lines =
-        vec!["q quitter · / épingler · Entrée logs · s tri · t thème · ? aide".to_string()];
+    let mut lines = vec![if app.detail {
+        "Entrée fermer · j/k ligne · g/G haut/bas · / chercher · n/N suit · h/l carte".to_string()
+    } else {
+        "q quitter · ↑↓ rangée · ←→ carte · Entrée carte · s tri · t thème · ? aide".to_string()
+    }];
     // Sélecteur de thème en direct : le nom courant et les autres, tant que `t` est pressé.
     if app.theme_notice {
         let others = theme::NAMES
@@ -662,6 +774,12 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     }
     if app.filtering || !app.filter.is_empty() {
         lines = vec![format!("/ {}  Entrée épingle · Échap efface", app.filter)];
+    }
+    if app.log_search {
+        lines = vec![format!(
+            "/ {}  Entrée cherche · Échap annule",
+            app.log_query
+        )];
     }
     frame.render_widget(
         Paragraph::new(Text::from(
@@ -811,6 +929,21 @@ mod tests {
             .collect()
     }
 
+    /// Lignes de l'écran, pour ce qui se voit ligne par ligne (la règle graphes/logs).
+    fn rows(app: &App, w: u16, h: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let content = terminal.backend().buffer().content();
+        let (w, h) = (w as usize, h as usize);
+        (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| content[y * w + x].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
     fn host() -> Host {
         Host {
             name: "serveur".into(),
@@ -885,6 +1018,85 @@ mod tests {
         app.log_error = Some("journalctl : absent sur cet hôte".into());
         let s = screen(&app, 110, 30);
         assert!(s.contains("journalctl : absent sur cet hôte"), "{s}");
+    }
+
+    /// Une règle de traits sépare les graphes des logs, dans la carte comme en carte agrandie.
+    #[test]
+    fn une_regle_separe_les_graphes_des_logs() {
+        let mut app = app_with_host();
+        app.entities = vec![service("nginx.service", 1.0, 1024, Status::Running)];
+        app.pinned = vec!["nginx.service".into()];
+        for detail in [false, true] {
+            app.detail = detail;
+            let rules = rows(&app, 110, 30)
+                .into_iter()
+                .filter(|r| {
+                    let line = r.trim_end();
+                    line.chars().all(|c| matches!(c, '─' | '│')) && line.matches('─').count() >= 8
+                })
+                .count();
+            assert!(rules >= 1, "détail {detail} : {:?}", rows(&app, 110, 30));
+        }
+    }
+
+    /// Carte agrandie (`Entrée`) : la carte sélectionnée occupe tout le corps, les autres
+    /// disparaissent, le header reste pour changer de carte.
+    #[test]
+    fn la_carte_agrandie_masque_les_autres_et_garde_le_header() {
+        let mut app = app_with_host();
+        app.entities = vec![
+            service("nginx.service", 1.0, 1024, Status::Running),
+            service("ssh.service", 2.0, 2048, Status::Running),
+        ];
+        app.pinned = vec!["nginx.service".into(), "ssh.service".into()];
+        let grid = screen(&app, 110, 30);
+        assert!(grid.contains("ssh.service"), "{grid}");
+
+        app.detail = true;
+        app.logs_open = Some("nginx.service".into());
+        app.set_logs("nginx.service", Ok(vec!["worker started".into()]));
+        let s = screen(&app, 110, 30);
+        assert!(s.contains("nginx.service"), "{s}");
+        assert!(s.contains("worker started"), "{s}");
+        assert!(
+            !s.contains("ssh.service"),
+            "les autres cartes sont effacées : {s}"
+        );
+        assert!(s.contains("dashtop 2.1% CPU"), "le header reste : {s}");
+    }
+
+    /// Recherche dans les logs (`/`, `n`/`N`) : la ligne porteuse est surlignée, le titre compte,
+    /// `j`/`k` décalent la fenêtre.
+    #[test]
+    fn la_recherche_surle_les_logs_et_le_titre_compte() {
+        let mut app = app_with_host();
+        app.entities = vec![service("nginx.service", 1.0, 1024, Status::Running)];
+        app.pinned = vec!["nginx.service".into()];
+        app.detail = true;
+        app.logs_open = Some("nginx.service".into());
+        app.set_logs(
+            "nginx.service",
+            Ok(vec![
+                "démarrage".into(),
+                "ERR écoute".into(),
+                "point".into(),
+            ]),
+        );
+        app.log_query = "err".into();
+        let s = screen(&app, 110, 30);
+        assert!(s.contains("logs nginx.service"), "{s}");
+        assert!(s.contains("ERR écoute"), "{s}");
+        assert!(
+            cells(&app, 110, 30)
+                .into_iter()
+                .any(|(_, c)| c == app.theme.warn),
+            "la ligne porteuse est surlignée"
+        );
+
+        app.log_scroll = 2;
+        let s = screen(&app, 110, 30);
+        assert!(!s.contains("ERR écoute"), "la fenêtre est décalée : {s}");
+        assert!(s.contains("point"), "{s}");
     }
 
     /// Ce que l'onglet Incidents affichait, porté sur la carte : état, code de sortie, OOM.
@@ -1100,7 +1312,7 @@ mod tests {
         for key in [
             "q quitter",
             "g/G",
-            "Entrée logs",
+            "Entrée carte",
             "s tri",
             "t thème",
             "r rafraîchir",
@@ -1288,7 +1500,7 @@ mod tests {
             "io  2.9Ki/s",
             "pids 3",
             "grafana: serving http",
-            "logs : j/k sur cette carte",
+            "logs : Entrée sur cette carte",
         ] {
             assert!(screen.contains(expected), "{expected} : {screen}");
         }

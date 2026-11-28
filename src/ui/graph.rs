@@ -42,7 +42,11 @@ pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(Stri
             for (c, &bits) in grid[row].iter().enumerate() {
                 let v = colmax[c * 2].max(colmax[c * 2 + 1]);
                 s.push(char::from_u32(0x2800 + bits as u32).unwrap_or(' '));
-                colors.push(theme::ramp(t, v / max));
+                // Un caractère braille porte une seule couleur : comme btop, la teinte vient de la
+                // hauteur de la cellule, bornée par la valeur de la colonne. Vert en bas, orange
+                // au milieu, rouge en haut ; une colonne basse reste verte jusqu'en haut.
+                let ratio = (v / max).min((height - row) as f64 / height as f64);
+                colors.push(theme::ramp(t, ratio));
             }
             (s, colors)
         })
@@ -93,6 +97,39 @@ mod tests {
             "colonne pleine : teinte du haut du dégradé"
         );
         assert_ne!(t0, t1);
+    }
+
+    /// Dégradé vertical, le modèle de btop : vert en bas, orange au milieu, rouge en haut.
+    #[test]
+    fn une_colonne_pleine_est_verte_en_bas_et_rouge_en_haut() {
+        let theme = t();
+        let rows = bars(&[1.0; 6], 3, 3, &theme);
+        assert_eq!(
+            rows[2].1[0],
+            theme::ramp(&theme, 1.0 / 3.0),
+            "rangée du bas : teinte basse"
+        );
+        assert_eq!(
+            rows[1].1[0],
+            theme::ramp(&theme, 2.0 / 3.0),
+            "rangée du milieu : teinte médiane"
+        );
+        assert_eq!(
+            rows[0].1[0],
+            theme::ramp(&theme, 1.0),
+            "rangée du haut : teinte haute"
+        );
+        assert_ne!(
+            rows[2].1[0], rows[0].1[0],
+            "bas et haut ne se ressemblent pas"
+        );
+
+        // Une colonne basse ne monte pas dans les teintes hautes : elle reste de sa teinte.
+        let rows = bars(&[0.05, 0.05, 1.0, 0.05, 1.0, 0.05], 3, 3, &theme);
+        let basse = theme::ramp(&theme, 0.05);
+        for (row, (_, colors)) in rows.into_iter().enumerate() {
+            assert_eq!(colors[0], basse, "colonne basse, rangée {row}");
+        }
     }
 
     #[test]

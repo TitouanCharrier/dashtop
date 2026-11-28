@@ -205,17 +205,44 @@ fn toutes_les_cles_de_v0_tombent() {
     assert_eq!(app.selected, 1);
     k!(KeyCode::Char('g'));
     assert_eq!(app.selected, 0);
+    k!(KeyCode::Char('l'));
+    assert_eq!(app.selected, 1, "l : carte suivante");
+    k!(KeyCode::Char('h'));
+    assert_eq!(app.selected, 0, "h : carte précédente");
     k!(KeyCode::Char('s'));
     assert_eq!(app.sort, dashtop::source::SortKey::Mem);
     let theme = app.theme.name;
     k!(KeyCode::Char('t'));
     assert_ne!(app.theme.name, theme, "t change de thème");
 
-    // `Entrée` agrandit les logs de la carte, les remet à leur taille de carte.
+    // `Entrée` ouvre la carte sélectionnée en grand, `Échap` la referme.
     k!(KeyCode::Enter);
-    assert!(app.detail, "Entrée agrandit les logs");
+    assert!(app.detail, "Entrée ouvre la carte en grand");
+    app.logs_open = Some("nginx.service".into());
+    app.set_logs(
+        "nginx.service",
+        Ok(vec!["a".into(), "ERR one".into(), "b".into()]),
+    );
+    k!(KeyCode::Char('j'));
+    assert_eq!(app.log_scroll, 1, "j descend d une ligne dans les logs");
+    k!(KeyCode::Char('g'));
+    assert_eq!(app.log_scroll, 0, "g remonte en haut du flux");
+    k!(KeyCode::Char('/'));
+    assert!(app.log_search, "/ cherche dans les logs de la carte");
+    for c in ['E', 'R', 'R'] {
+        k!(KeyCode::Char(c));
+    }
+    assert_eq!(app.log_query, "ERR");
     k!(KeyCode::Enter);
-    assert!(!app.detail);
+    assert!(!app.log_search, "Entrée ferme la saisie");
+    assert_eq!(app.log_scroll, 1, "Entrée se pose sur la correspondance");
+    k!(KeyCode::Char('l'));
+    assert_eq!(
+        app.selected, 1,
+        "h/l changent de carte, la carte agrandie reste ouverte"
+    );
+    k!(KeyCode::Esc);
+    assert!(!app.detail, "Échap referme la carte");
     k!(KeyCode::Char('?'));
     assert!(app.help);
     k!(KeyCode::Char('?'));
@@ -243,6 +270,38 @@ fn toutes_les_cles_de_v0_tombent() {
 
     k!(KeyCode::Char('q'));
     assert!(!app.running, "q quitte");
+}
+
+/// Grille de deux colonnes : ↑↓ sautent une rangée (deux cartes), ←→ une colonne.
+#[test]
+fn les_fleches_naviguent_par_rangee_et_par_colonne() {
+    let (tick_tx, _rx) = tokio::sync::mpsc::channel(1);
+    let mut app = App::new();
+    app.entities = ["a", "b", "c", "d"]
+        .iter()
+        .map(|n| service(n, 1.0))
+        .collect();
+    app.pinned = app.entities.iter().map(|e| e.name.clone()).collect();
+    macro_rules! k {
+        ($c:expr) => {
+            dashtop::handle_key(&mut app, $c, KeyModifiers::NONE, &tick_tx)
+        };
+    }
+
+    k!(KeyCode::Down);
+    assert_eq!(app.current().unwrap().name, "c", "↓ : la rangée du dessous");
+    k!(KeyCode::Right);
+    assert_eq!(app.current().unwrap().name, "d", "→ : la colonne de droite");
+    k!(KeyCode::Up);
+    assert_eq!(app.current().unwrap().name, "b", "↑ : la rangée du dessus");
+    k!(KeyCode::Left);
+    assert_eq!(app.current().unwrap().name, "a", "← : la colonne de gauche");
+    k!(KeyCode::Char('k'));
+    assert_eq!(
+        app.current().unwrap().name,
+        "a",
+        "k ne remonte jamais avant la première carte"
+    );
 }
 
 /// Les vraies sources (systemd + docker + podman) dans le vrai collecteur, rendues sur un écran de
