@@ -30,6 +30,8 @@ pub fn save_pins(pins: &[String]) {
             return;
         }
     };
+    // Le répertoire d'état peut avoir été vidé depuis le démarrage : l'écrire passe avant.
+    let _ = std::fs::create_dir_all(crate::log_dir());
     if let Err(e) = std::fs::write(layout_path(), text) {
         tracing::warn!("layout.toml : {e}");
     }
@@ -102,5 +104,33 @@ mod tests {
         let pins = vec!["a:b/c".into(), "container 1".into(), "\"culotte\"".into()];
         let text = toml::to_string_pretty(&Layout { pins: pins.clone() }).unwrap();
         assert_eq!(toml::from_str::<Layout>(&text).unwrap().pins, pins);
+    }
+
+    #[test]
+    fn louverture_repart_sur_les_cartes_enregistrees() {
+        // `save_pins` et `load_pins` n'ont pas de chemin en argument : c'est l'état XDG. Un seul test
+        // touche la variable d'environnement, et il la rend avant de rendre la main.
+        let dir = std::env::temp_dir().join("dashtop-layout-save");
+        std::fs::remove_dir_all(&dir).ok();
+        let saved = std::env::var_os("XDG_STATE_HOME");
+        std::env::set_var("XDG_STATE_HOME", &dir);
+
+        let pins = vec!["nginx".into(), "ssh".into()];
+        save_pins(&pins);
+        assert_eq!(load_pins(), pins);
+        let app = crate::App::start(
+            &crate::Config::default(),
+            crate::source::SourceStatus::Ready,
+        );
+        assert_eq!(app.pinned, pins);
+
+        save_pins(&[]);
+        assert!(load_pins().is_empty());
+
+        match saved {
+            Some(v) => std::env::set_var("XDG_STATE_HOME", v),
+            None => std::env::remove_var("XDG_STATE_HOME"),
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

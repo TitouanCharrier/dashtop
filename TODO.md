@@ -146,7 +146,7 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 - [x] À l'ouverture, les cartes épinglées reviennent dans l'ordre sauvegardé, sélection sur la première
 - [x] `layout.toml` de travers, illisible ou absent = grille vide, un `tracing::warn` au journal,
       jamais de panique
-- [x] Critère : 147 tests, fmt + clippy `-D warnings` ; écriture et relecture vérifiées à la main sur
+- [x] Critère : 148 tests, fmt + clippy `-D warnings` ; écriture et relecture vérifiées à la main sur
       le vrai fichier (ordre de 2 puis 3, suppression, écriture vide après `d`)
 
 ## Différé (v2+)
