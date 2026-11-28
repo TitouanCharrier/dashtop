@@ -213,6 +213,7 @@ src/app.rs         App : Vec<Entity>, cartes épinglées, sélection, filtre, an
 src/collector.rs   tick, fan-out, timeout, deltas, tri/limite -> Snapshot
 src/cgroup.rs      walker cgroup v2 + repli /proc
 src/host.rs        sysinfo : load, CPU par cœur, RAM, swap, disque, uptime + CPU/RAM de dashtop (/proc/self)
+src/layout.rs      les cartes épinglées et leur ordre, dans $XDG_STATE_HOME/dashtop/layout.toml
 src/logs.rs        journalctl -o json (borne de lignes, timeout) / bollard logs
 src/source/mod.rs  trait Source, SourceStatus, fusion
 src/source/systemd.rs   zbus : `ListUnits` + `Properties.GetAll`

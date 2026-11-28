@@ -114,7 +114,11 @@ correspondance suivante et précédente, `h`/`l` changer de carte sans fermer, `
 
 Vue unique : les cartes épinglées. `/` ouvre la zone de recherche avec tous les services et containers
 de la machine, le filtre se tape directement, `Entrée` épingle la ligne courante (`*` = déjà épinglé),
-`Échap` referme. 8 cartes maximum, `d` vide l'écran. Les épinglages ne sont pas écrits dans la config.
+`Échap` referme. 8 cartes maximum, `d` vide l'écran.
+
+L'ordre des cartes épinglées est écrit dans `~/.local/state/dashtop/layout.toml` à chaque `l` et `d`, et
+l'ouverture suivante démarre dessus. Pas dans `config.toml` : celui-là s'écrit à la main, l'app n'y
+touche jamais.
 
 ```
 ┌ nginx.service ──────────────┐   ____       cpu  12.5%  ram 35.0Mi

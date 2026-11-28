@@ -17,6 +17,7 @@ pub mod cgroup;
 pub mod collector;
 pub mod config;
 pub mod host;
+pub mod layout;
 pub mod logs;
 pub mod source;
 pub mod ui;
@@ -72,6 +73,12 @@ pub async fn run(
             event = keys.next() => match event {
                 Some(Ok(Event::Key(key))) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                     handle_key(&mut app, key.code, key.modifiers, tick);
+                    // `l` et `d` viennent de changer la disposition des cartes : elle est écrite
+                    // pour l'ouverture suivante. Le dessin ne l'attend pas.
+                    if app.layout_dirty {
+                        app.layout_dirty = false;
+                        layout::save_pins(&app.pinned);
+                    }
                 }
                 // Resize : ratatui recalcule la surface dès le draw suivant (auto_resize).
                 Some(Ok(_)) => {}

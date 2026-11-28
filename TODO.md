@@ -138,6 +138,17 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
       rouge en haut, colonne basse entièrement verte
 - [x] Critère : 143 tests, fmt + clippy `-D warnings`, snapshots par état (cartes, carte en grand)
 
+## 13. Les épinglages survivent à l'ouverture
+
+- [x] `l` (et Entrée dans `p`) écrit l'ordre courant des cartes épinglées, `d` écrit le vide
+- [x] Sauvegardé dans `~/.local/state/dashtop/layout.toml` : jamais dans `config.toml`, le fichier
+      écrit à la main garde ses commentaires et ses réglages
+- [x] À l'ouverture, les cartes épinglées reviennent dans l'ordre sauvegardé, sélection sur la première
+- [x] `layout.toml` de travers, illisible ou absent = grille vide, un `tracing::warn` au journal,
+      jamais de panique
+- [x] Critère : 147 tests, fmt + clippy `-D warnings` ; écriture et relecture vérifiées à la main sur
+      le vrai fichier (ordre de 2 puis 3, suppression, écriture vide après `d`)
+
 ## Différé (v2+)
 
 - [ ] GPU via `nvml-wrapper` (exige `libnvidia-ml` sur l'hôte)

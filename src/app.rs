@@ -54,7 +54,10 @@ pub struct App {
     /// Écart entre deux échantillons : la base de temps des octets/s.
     pub since: Option<std::time::Instant>,
     /// Entités épinglées, dans l'ordre d'épinglage (`/` puis `Entrée`). Seule vue de l'application.
+    /// L'ordre est sauvegardé dans `layout.toml` : c'est celui que l'ouverture suivante retrouve.
     pub pinned: Vec<String>,
+    /// Un épinglage vient de changer la disposition : le loop l'écrit dans `layout.toml`.
+    pub layout_dirty: bool,
     /// Zone de recherche ouverte (`/`).
     pub picker: bool,
     /// Refus d'épinglage affiché à l'écran : « 8 cartes maximum », jamais un épinglage muet.
@@ -99,6 +102,7 @@ impl App {
             counters: HashMap::new(),
             since: None,
             pinned: Vec::new(),
+            layout_dirty: false,
             picker: false,
             pin_notice: String::new(),
             theme_notice: false,
@@ -107,14 +111,15 @@ impl App {
         }
     }
 
-    /// App de la boucle réelle : thème et tri de la config, sonde journal déjà rendue.
-    /// Démarre sur les cartes épinglées : `/` ouvre la recherche.
+    /// App de la boucle réelle : thème et tri de la config, sonde journal déjà rendue, cartes
+    /// épinglées retrouvées dans `layout.toml` (`l` les y écrit) : `/` ouvre la recherche.
     pub fn start(cfg: &crate::Config, logs: SourceStatus) -> Self {
         Self {
             theme: theme::resolve(&cfg.theme, &cfg.themes),
             sort: cfg.sort,
             icons: cfg.icons,
             logs,
+            pinned: crate::layout::load_pins(),
             ..Self::new()
         }
     }
@@ -217,13 +222,15 @@ impl App {
             // Au-delà de la borne, un épinglage de plus ne fait pas déborder l'écran : il est refusé.
             None => self.pin_notice = format!("{name} : {PINS_MAX} cartes maximum"),
         }
+        self.layout_dirty = true;
         self.sync_logs();
     }
-    /// `d` : accueil vide (les épinglages sont dans la mémoire du processus, pas dans la config).
+    /// `d` : accueil vide. La disposition vide est écrite à son tour : l'ouverture suivante repart vide.
     pub fn clear_pins(&mut self) {
         self.pinned.clear();
         self.selected = 0;
         self.pin_notice.clear();
+        self.layout_dirty = true;
         self.sync_logs();
     }
 
@@ -665,6 +672,18 @@ mod tests {
         assert_eq!(app.theme.name, "nord");
         assert_eq!(app.sort, crate::source::SortKey::Mem);
         assert_eq!(app.logs.message(), "absent");
+    }
+
+    #[test]
+    fn lepingle_marque_la_disposition_a_ecrire() {
+        // Le fichier ne s'écrit que dans le loop, sur ce drapeau : les tests ne touchent pas l'état réel.
+        let mut app = App::new();
+        app.apply(snap(vec![entity(Kind::Service, "nginx", Status::Running)]));
+        assert!(!app.layout_dirty);
+        app.toggle_pin();
+        assert!(app.layout_dirty);
+        app.clear_pins();
+        assert!(app.layout_dirty);
     }
 
     #[test]
