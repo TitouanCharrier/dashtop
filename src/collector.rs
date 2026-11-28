@@ -10,13 +10,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use crate::host;
-use crate::logs;
-use crate::source::{sort_entities, Entity, Kind, Sample, Snapshot, SortKey, Source, SourceStatus};
+use crate::source::{sort_entities, Entity, Sample, Snapshot, SortKey, Source, SourceStatus};
 
 const SOURCE_TIMEOUT: Duration = Duration::from_millis(900);
-/// Cadence du poll `journalctl --since "5 min ago" -p warning` : 5 s suffisent pour un incident
-/// récent, et un subprocess par tick (1 s) est du travail pour rien.
-const WARNINGS_EVERY: Duration = Duration::from_secs(5);
 
 pub struct CpuRates {
     prev: HashMap<String, (u64, Instant)>,
@@ -70,9 +66,6 @@ pub async fn run(
         .unwrap_or(1);
     let mut rates = CpuRates::new(n_cpu);
     let (mut system, hostname) = host::init();
-    let mut warnings: Vec<(String, String)> = Vec::new();
-    let mut last_units: Vec<String> = Vec::new();
-    let mut next_poll = Instant::now();
 
     loop {
         // Un tick à la demande (`r` dans l'UI) éveille le collecteur avant l'interval.
@@ -84,35 +77,23 @@ pub async fn run(
         }
         // `shortcut: la collecte d'une source est séquentielle (inspect + stats par container)
         // ; ~300 containers déborderont le timeout, à paralleliser si ce parc existe`.
-        // Échantillonnage concourant : une source lente ne bloque pas les autres, et le poll du
-        // journal se fait en parallèle (il n'ajoute pas son temps au tick).
-        let (sampled, fresh) = tokio::join!(
-            async {
-                futures::future::join_all(sources.iter().map(|s| async move {
-                    match tokio::time::timeout(SOURCE_TIMEOUT, s.sample()).await {
-                        Ok(entities) => (None, entities),
-                        Err(_) => {
-                            tracing::warn!(name = s.name(), "source au-delà du timeout");
-                            (
-                                Some(SourceStatus::Degraded(format!(
-                                    "timeout > {} ms",
-                                    SOURCE_TIMEOUT.as_millis()
-                                ))),
-                                Vec::new(),
-                            )
-                        }
-                    }
-                }))
-                .await
-            },
-            async {
-                if Instant::now() < next_poll {
-                    return Vec::new();
+        // Échantillonnage concourant : une source lente ne bloque pas les autres.
+        let sampled = futures::future::join_all(sources.iter().map(|s| async move {
+            match tokio::time::timeout(SOURCE_TIMEOUT, s.sample()).await {
+                Ok(entities) => (None, entities),
+                Err(_) => {
+                    tracing::warn!(name = s.name(), "source au-delà du timeout");
+                    (
+                        Some(SourceStatus::Degraded(format!(
+                            "timeout > {} ms",
+                            SOURCE_TIMEOUT.as_millis()
+                        ))),
+                        Vec::new(),
+                    )
                 }
-                next_poll = Instant::now() + WARNINGS_EVERY;
-                logs::warnings(&last_units).await
             }
-        );
+        }))
+        .await;
 
         let mut entities = Vec::new();
         let mut statuses = Vec::new();
@@ -133,22 +114,11 @@ pub async fn run(
         sort_entities(&mut entities, sort);
         entities.truncate(limit);
 
-        if !fresh.is_empty() {
-            warnings = fresh;
-        }
-        // Les unités suivies = les services affichés, pour le prochain poll du journal.
-        last_units = entities
-            .iter()
-            .filter(|e| e.kind == Kind::Service)
-            .map(|e| e.unit.clone())
-            .collect();
-
         let snapshot = Snapshot {
             taken: Instant::now(),
             host: host::sample(&mut system, &hostname),
             entities,
             sources: statuses,
-            warnings: warnings.clone(),
         };
         if tx.send(snapshot).await.is_err() {
             tracing::info!("canal de l'UI fermé, collecteur arrêté");

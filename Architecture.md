@@ -65,7 +65,8 @@ pub trait Source: Send + Sync {
 | Existence, état, uptime, restarts, code de sortie | D-Bus (`zbus`) : `ListUnits` (état, description) puis `GetAll` par unité (`Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp`) | `bollard` `/containers/json`, `inspect` → `State.Status/ExitCode/OOMKilled/StartedAt/FinishedAt` |
 | RAM / CPU | **cgroup v2** : `memory.current`, `cpu.stat` (`usage_usec`), `pids.current` | cgroup v2 (même walker, sous `/sys/fs/cgroup/.../docker/`) ; repli `stats` de l'API |
 | Logs | `journalctl -u <unit> -n 200 -o json --no-pager` (subprocess, à la demande) | `container_logs` (`tail`, `since`, `timestamps`) |
-| Événements (crash live) | poll `journalctl --since "5 min ago" -p warning -u <unit>` | flux `events` de l'API (branché, borné) |
+| Code de sortie / OOM | `Result` + `ExecMainStatus` + `NRestarts` | `State.ExitCode` / `OOMKilled` |
+| Événements (crash live) | — | flux `events` de l'API (branché, borné) |
 
 - **cgroup v2 = la voie principale** : un seul walker de fichiers donne RAM/CPU des services *et*
   des containers, sans dépendre de la D-Bus ni du daemon. Détection : existence de
@@ -79,13 +80,10 @@ pub trait Source: Send + Sync {
 - % CPU = delta : les compteurs (cgroup `usage_usec`, API Docker) sont **cumulatifs**. Le collecteur
   conserve l'échantillon N-1 par entité et calcule
   `Δusage_usec / Δtemps_wall` rapporté au nombre de cœurs. Jamais dans le code de rendu.
-- Logs jamais lus par frame : un subprocess unique à l'ouverture du panneau, tué à la sortie
-  (`kill_on_drop`, `JoinHandle::abort` quand le panneau se ferme).
-- Poll du journal : `journalctl --since "5 min ago" -p warning -u …` une fois toutes les 5 s,
-  **en parallèle** de la collecte des sources (il n'ajoute pas son temps au tick). Unités suivies =
-  services affichés, 64 max.
+- Logs jamais lus par frame : un subprocess unique par carte sélectionnée, tué quand la carte change
+  (`kill_on_drop`, `JoinHandle::abort` quand la zone se ferme).
 - Flux `events` Docker : fenêtre finie de 60 s, 20 événements max, filtres `die`/`oom`/`kill`.
-  Un container supprimé réapparaît en ligne d'incident avec son code de sortie.
+  Un container supprimé réapparaît sur sa carte avec son code de sortie.
 
 ## Pipeline
 
@@ -96,10 +94,9 @@ tokio::main
  │    ├─ for source in sources: sample()        (timeout 900 ms/source)
  │    ├─ fusion + deltas (échantillon N-1) + tri + limite
  │    ├─ stats hôte (sysinfo) -> Snapshot.host
- │    ├─ poll journal -p warning (parallèle, 1 fois / 5 s) -> Snapshot.warnings
  │    └─ tx.send(Snapshot)
  └─ boucle ratatui : lit mpsc::Receiver, stocke le dernier Snapshot, rend sur événement
-      └─ panneau de logs : une tâche tokio par ouverture, tuée à la fermeture
+      └─ logs de la carte sélectionnée : une tâche tokio par carte, tuée quand la carte change
 ```
 
 - La collecte n'est **jamais** dans le thread d'affichage. L'UI ne rend que le dernier snapshot.
@@ -118,19 +115,19 @@ tokio::main
 ├ cœurs : barres CPU par cœur (8 max, dégradé du thème)      ┐ affichées dès que l'écran
 ├ graphe : série CPU/RAM de la sélection (braille U+2800,    │ a 70 colonnes et 22 lignes
 │          dégradé par colonne, un échantillon par demi-colonne)
-├ liste : nom | statut | CPU% | RAM | uptime | redémarrages       (tri, filtre, j/k)
-└ détail : ligne de commande / image, labels, queue de log, dernier crash
-Tab / Shift-Tab : onglets  Services · Containers · Incidents · Logs
+├ cartes : les entités épinglées, 2 colonnes, 8 max (nom | statut | CPU | RAM | uptime | restarts,
+│          trois graphes braille, zone de logs)                          (j/k, Entrée agrandit les logs)
+└ logs : la carte sélectionnée, `Entrée` (journalctl / container_logs, un seul subprocess)
 ```
 
-- Clés : `q` quitter, `j/k` ou flèches, `g/G`, `/` recherche-épinglage (voir accueil), `h` accueil /
-  liste, `d` désépingle tout, `Enter` détail (logs dans l'onglet Logs et Incidents, logs agrandis de la
-  carte à l'accueil), `Tab` onglet, `s` tri, `t` thème (le pied affiche le thème courant et les autres
-  tant que `t` est pressé), `r` rafraîchir, `?` aide. Échap ferme la recherche. Souris en v2.
-- **Accueil (écran de départ, `h`)** : les entités épinglées en cartes, 2 colonnes, 8 max
-  (`PINS_MAX`), dans l'ordre d'épinglage. `/` ouvre la zone de recherche : tous les services et
-  containers de la machine, filtre tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme.
-  `d` vide l'accueil. Les épinglages vivent dans le processus, pas dans la config.
+- Clés : `q` quitter, `j/k` ou flèches, `g/G`, `/` recherche-épinglage, `d` désépingle tout, `Enter`
+  agrandit les logs de la carte (épingle dans la recherche), `s` tri (ordre de la recherche), `t` thème
+  (le pied affiche le thème courant et les autres tant que `t` est pressé), `r` rafraîchir, `?` aide.
+  Échap ferme la recherche. Souris en v2.
+- **Vue unique** : les entités épinglées en cartes, 2 colonnes, 8 max (`PINS_MAX`), dans l'ordre
+  d'épinglage. `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre
+  tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
+  vivent dans le processus, pas dans la config.
 - **Carte** : ascii art reconnaissable (mots-clés de nom, repli engrenage pour un service, caisson
   pour un container), CPU % + RAM + pids, trois graphes braille (CPU, réseau, écriture disque), zone
   de logs. La carte sélectionnée est celle que la boucle lit (un seul subprocess, Architecture.md) ;
@@ -181,19 +178,19 @@ passe devant la config. Dégradé : teinte interpolée sur le chemin court du ce
 
 CLI : `--config`, `--theme`, `--interval`, `--source systemd|docker|podman`, `--json`.
 `--json` = un échantillon du collecteur sur stdout, une ligne, puis sortie (pas de terminal) :
-`published` (époque Unix), `host`, `entities`, `sources`, `warnings`. `Snapshot.taken` est une
+`published` (époque Unix), `host`, `entities`, `sources`. `Snapshot.taken` est une
 horloge monotone, il ne sort pas du JSON.
 
 ## Matrice de dégradation
 
 | Situation | Comportement affiché |
 |---|---|
-| Pas de D-Bus / pas de systemd | source `systemd` en `Unavailable`, liste des containers seule |
+| Pas de D-Bus / pas de systemd | source `systemd` en `Unavailable`, seules les cartes des containers |
 | `GetAll` refusé sur les unités | services affichés sans uptime ni code de sortie, `Degraded: propriétés unités : …` |
 | `docker.sock` absent | `Unavailable: socket introuvable` |
 | `docker.sock` non lisible | `Unavailable: permission denied — groupe docker` |
 | cgroup v1 | `Degraded: stats du PID principal` |
-| Journal système illisible | panneau de logs vide + `journalctl: accès refusé` |
+| Journal système illisible | zone de logs vide + `journalctl : accès refusé` |
 | `journalctl` absent (non-systemd) | `Logs indisponibles sur cet hôte` |
 
 Règle : **la raison est lisible à l'écran**, pas enfouie dans un fichier de log.
@@ -202,7 +199,7 @@ Règle : **la raison est lisible à l'écran**, pas enfouie dans un fichier de l
 
 ```
 src/main.rs        args (clap), hook de panic, init/restauration terminal, run loop
-src/app.rs         App : Vec<Entity>, sélection, onglet, filtre, anneaux de séries, thème
+src/app.rs         App : Vec<Entity>, cartes épinglées, sélection, filtre, anneaux de séries, thème
 src/collector.rs   tick, fan-out, timeout, deltas, tri/limite -> Snapshot
 src/cgroup.rs      walker cgroup v2 + repli /proc
 src/host.rs        sysinfo : load, CPU par cœur, RAM, swap, disque, uptime (échantillonné par le collecteur)
@@ -210,7 +207,7 @@ src/logs.rs        journalctl -o json (borne de lignes, timeout) / bollard logs
 src/source/mod.rs  trait Source, SourceStatus, fusion
 src/source/systemd.rs   zbus : `ListUnits` + `Properties.GetAll`
 src/source/docker.rs    bollard : list, inspect, stats, logs, events
-src/ui/mod.rs      render(frame, &App) : header, barres par cœur, liste, détail, logs, journal
+src/ui/mod.rs      render(frame, &App) : header, barres par cœur, graphe, cartes, logs, recherche
 src/ui/graph.rs    sparkline braille + dégradé par colonne
 src/ui/theme.rs    palettes de bashtop + `[themes]` -> Style (`ramp` = dégradé par la teinte)
 src/config.rs      serde, XDG, fusion CLI > config > défauts
@@ -231,7 +228,7 @@ Pas de plugin system, pas de DB, pas de telemetry.
 
 - Parsers sur fixtures : arbre cgroup simulé, JSON `containers/json` et `inspect` figés dans
   `tests/fixtures/`.
-- `insta` pour le rendu (un snapshot par onglet, vide / plein / dégradé).
+- `insta` pour le rendu (un snapshot par état : vide / plein / dégradé, cartes puis logs agrandis).
 - Calcul du % CPU : test de delta avec deux échantillons Known → valeur attendue.
 - Tests d'intégration Docker derrière `#[ignore]` (nécessitent un daemon réel).
 - Critère d'entrée de v0 : l'app démarre et rend sur une machine **sans** Docker **et sans** systemd.
@@ -260,7 +257,7 @@ Pas de plugin system, pas de DB, pas de telemetry.
 | | Contenu | Critère d'acceptation |
 |---|---|---|
 | **v0** | header hôte + liste triable/filtrable services & containers avec CPU/RAM/uptime, nav clavier, thèmes en config, matrice de dégradation | démarre sans paniquer sans Docker et sans systemd |
-| **v1** | onglet Incidents (exit code, OOM, restarts), panneau de logs à la demande (journalctl / `container_logs`) | ouvrir un log ne dégrade pas le framerate |
+| **v1** | code de sortie, OOM et redémarrages portés sur la carte, logs à la demande (journalctl / `container_logs`) | ouvrir un log ne dégrade pas le framerate |
 | **v1.5** | graphes braille avec historique, dégradés, barres par cœur, sélecteur de thème en direct | rendu stable en 80×24 et en 200×50 |
 | **v2** | packaging crane + musl en CI, module NixOS, export `--json`, souris, GPU (`nvml-wrapper`, exige `libnvidia-ml` sur l'hôte) | binaire musl exécutable sur une Debian/Alpine vierge |
 

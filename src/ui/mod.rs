@@ -12,25 +12,14 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Position, Rect},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span, Text},
-    widgets::{
-        Bar, BarChart, BarGroup, Block, Borders, Cell, Clear, Paragraph, Row, Table, Widget, Wrap,
-    },
+    widgets::{Bar, BarChart, BarGroup, Block, Borders, Clear, Paragraph, Widget, Wrap},
     Frame,
 };
 
-use crate::app::{App, Tab};
+use crate::app::App;
 use crate::host::Host;
 use crate::source::{Entity, SourceStatus, Status};
 use crate::ui::theme::Theme;
-
-const CONSTRAINTS: [Constraint; 6] = [
-    Constraint::Min(20),
-    Constraint::Length(15),
-    Constraint::Length(7),
-    Constraint::Length(9),
-    Constraint::Length(11),
-    Constraint::Length(4),
-];
 
 pub fn render(frame: &mut Frame, app: &App) {
     let area = frame.area();
@@ -95,11 +84,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
         ),
         Span::raw("  "),
         Span::styled(
-            if app.home {
-                format!("accueil · {} cartes", app.pinned.len())
-            } else {
-                app.tab.label().to_string()
-            },
+            format!("{} cartes", app.rows().len()),
             Style::default().fg(t.ink),
         ),
         Span::raw("  "),
@@ -252,46 +237,20 @@ fn render_matrix(frame: &mut Frame, area: Rect, rows: &[(Color, String)], t: &Th
     );
 }
 
+/// La vue unique : les cartes épinglées. `Entrée` agrandit les logs de la carte sélectionnée.
 fn render_body(frame: &mut Frame, area: Rect, app: &App) {
-    // Écran d'accueil : les cartes épinglées. `Entrée` agrandit les logs de la carte sélectionnée.
-    if app.home {
-        if app.detail {
-            let [cards, logs] =
-                Layout::vertical([Constraint::Percentage(45), Constraint::Min(4)]).areas(area);
-            render_home(frame, cards, app);
-            render_logs(frame, logs, app);
-        } else {
-            render_home(frame, area, app);
-        }
-        return;
-    }
-    // Onglet Logs, panneau ouvert : la liste reste visible au-dessus des logs.
-    if app.tab == Tab::Logs && app.logs_open.is_some() {
-        let [list, logs] =
-            Layout::vertical([Constraint::Percentage(30), Constraint::Percentage(70)]).areas(area);
-        render_list(frame, list, app);
+    if app.detail {
+        // 60 % : assez pour le badge, les compteurs et les trois courbes de la carte.
+        let [cards, logs] =
+            Layout::vertical([Constraint::Percentage(60), Constraint::Min(4)]).areas(area);
+        render_home(frame, cards, app);
         render_logs(frame, logs, app);
-        return;
-    }
-    // Onglet Incidents : la liste en haut, les avertissements du journal en bas.
-    if app.tab == Tab::Incidents {
-        let [list, journal] =
-            Layout::vertical([Constraint::Min(3), Constraint::Length(4)]).areas(area);
-        render_list(frame, list, app);
-        render_journal(frame, journal, app);
-        return;
-    }
-    if app.detail && app.current().is_some() {
-        let [list, detail] =
-            Layout::vertical([Constraint::Min(3), Constraint::Length(5)]).areas(area);
-        render_list(frame, list, app);
-        render_detail(frame, detail, app);
     } else {
-        render_list(frame, area, app);
+        render_home(frame, area, app);
     }
 }
 
-/// Écran d'accueil : les cartes épinglées, deux colonnes, dans l'ordre d'épinglage.
+/// Les cartes épinglées, deux colonnes, dans l'ordre d'épinglage.
 fn render_home(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     let ranks = app.rows();
@@ -307,11 +266,11 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
                     Style::default().fg(t.ink),
                 )),
                 Line::from(Span::styled(
-                    "h  liste des entités · d  vider l'accueil · ? aide",
+                    "d  vider l'écran · ? aide",
                     Style::default().fg(t.muted),
                 )),
             ])
-            .block(Block::default().borders(Borders::ALL).title(" accueil ")),
+            .block(Block::default().borders(Borders::ALL).title(" cartes ")),
             area,
         );
         return;
@@ -339,7 +298,7 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
     };
     let card = Block::default()
         .borders(Borders::ALL)
-        .title(format!(" {} ", e.name))
+        .title(format!(" {} · {} · {} ", e.name, e.source, status_cell(e)))
         .title_style(
             Style::default()
                 .fg(status_color(t, e.status))
@@ -392,9 +351,10 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(format!(
-                "cpu {:>5.1}%  ram {}",
+                "cpu {:>5.1}%  ram {}  up {}",
                 e.cpu_pct,
-                fmt_bytes(e.mem_bytes)
+                fmt_bytes(e.mem_bytes),
+                fmt_uptime(e.uptime)
             )),
             Line::from(format!(
                 "net {}  pids {}",
@@ -402,8 +362,13 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
                 e.pids
             )),
             Line::from(format!(
-                "io  {}",
-                measured(e.write_bytes.is_some(), format!("{}/s", rate(3)))
+                "io  {}{}",
+                measured(e.write_bytes.is_some(), format!("{}/s", rate(3))),
+                if e.restarts > 0 {
+                    format!("  rst {}", e.restarts)
+                } else {
+                    String::new()
+                }
             )),
         ])
         .style(Style::default().fg(t.ink)),
@@ -572,115 +537,14 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" épingler sur l'accueil ")
+                .title(" rechercher et épingler ")
                 .title_style(Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
         ),
         inner,
     );
     frame.set_cursor_position(Position::new(inner.x + 8, inner.y));
 }
-
-fn render_list(frame: &mut Frame, area: Rect, app: &App) {
-    let t = &app.theme;
-    let selected = app.selected;
-    let rows: Vec<Row> = app
-        .rows()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, e)| app.entities.get(e).map(|e| (i, e)))
-        .map(|(i, e)| {
-            let cells = vec![
-                Cell::from(e.name.clone()),
-                Cell::from(status_cell(e)),
-                Cell::from(format!("{:>5.1}%", e.cpu_pct)),
-                Cell::from(fmt_bytes(e.mem_bytes)),
-                Cell::from(fmt_uptime(e.uptime)),
-                Cell::from(format!("{:>3}", e.restarts)),
-            ];
-            let style = if i == selected {
-                Style::default().bg(t.selected).fg(t.ink)
-            } else {
-                Style::default().fg(status_color(t, e.status))
-            };
-            Row::new(cells).style(style)
-        })
-        .collect();
-
-    let header = Row::new(
-        ["nom", "statut", "cpu", "ram", "uptime", "rst"]
-            .iter()
-            .map(|label| {
-                if *label == app.sort.label() {
-                    format!("{label}*")
-                } else {
-                    (*label).to_string()
-                }
-            })
-            .collect::<Vec<String>>(),
-    )
-    .style(Style::default().fg(t.muted));
-
-    let table = Table::new(rows, CONSTRAINTS).header(header).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(app.tab.label()),
-    );
-
-    frame.render_widget(table, area);
-}
-
-/// Détail de la sélection : `Entrée`. Les logs du panneau arrive à l'étape 6.
-fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
-    let t = &app.theme;
-    let Some(e) = app.current() else {
-        return;
-    };
-    let exit = match &e.exit {
-        None => "aucun arrêt connu".into(),
-        Some(x) => {
-            let code = x.code.map(|c| c.to_string()).unwrap_or("?".into());
-            let oom = if x.oom_killed { " · OOM" } else { "" };
-            format!("code {code}{oom} {}", x.finished.as_deref().unwrap_or(""))
-        }
-    };
-    let lines = vec![
-        Line::from(vec![
-            Span::styled("unité ", Style::default().fg(t.muted)),
-            Span::styled(e.unit.clone(), Style::default().fg(t.ink)),
-            Span::raw("  "),
-            Span::styled("source ", Style::default().fg(t.muted)),
-            Span::styled(e.source.to_string(), Style::default().fg(t.ink)),
-            Span::raw("  "),
-            Span::styled("pids ", Style::default().fg(t.muted)),
-            Span::styled(e.pids.to_string(), Style::default().fg(t.ink)),
-        ]),
-        Line::from(vec![
-            Span::styled("labels ", Style::default().fg(t.muted)),
-            Span::styled(
-                if e.labels.is_empty() {
-                    "-".into()
-                } else {
-                    e.labels.join(" · ")
-                },
-                Style::default().fg(t.ink),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled("dernier arrêt ", Style::default().fg(t.muted)),
-            Span::styled(exit, Style::default().fg(t.bad)),
-        ]),
-    ];
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(format!(" {} ", e.name)),
-        ),
-        area,
-    );
-}
-
-/// Statut, avec l'arrêt connu quand il y en a un : `Exited 137 oom` se lit dans la liste.
+/// Statut, avec l'arrêt connu quand il y en a un : `Exited 137 oom` se lit dans le titre de la carte.
 fn status_cell(e: &Entity) -> String {
     match &e.exit {
         None => format!("{:?}", e.status),
@@ -782,48 +646,15 @@ fn render_graph(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-/// Avertissements du journal sur les unités suivies, fenêtre de 5 min (poll du collecteur).
-fn render_journal(frame: &mut Frame, area: Rect, app: &App) {
-    let t = &app.theme;
-    let lines = if app.warnings.is_empty() {
-        vec![Line::from(Span::styled(
-            "aucun avertissement du journal sur les unités suivies",
-            Style::default().fg(t.muted),
-        ))]
-    } else {
-        app.warnings
-            .iter()
-            .take(area.height.saturating_sub(2) as usize)
-            .map(|(unit, msg)| {
-                Line::from(vec![
-                    Span::styled(format!("{unit} "), Style::default().fg(t.warn)),
-                    Span::styled(msg.clone(), Style::default().fg(t.ink)),
-                ])
-            })
-            .collect()
-    };
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" journal (5 min) ")
-                .title_style(Style::default().fg(t.warn)),
-        ),
-        area,
-    );
-}
-
-pub const KEYS: [&str; 13] = [
+pub const KEYS: [&str; 11] = [
     "q quitter",
-    "j/k déplacer",
-    "g/G premier/dernier",
+    "j/k carte sélectionnée",
+    "g/G première/dernière carte",
     "/ rechercher + épingler (Entrée)",
-    "h accueil / liste",
     "d désépingle tout",
     "Échap fermer la recherche",
-    "Entrée détail, logs de la carte (accueil)",
-    "Tab onglet",
-    "s tri",
+    "Entrée logs de la carte en grand",
+    "s tri (ordre de la recherche)",
     "t thème",
     "r rafraîchir",
     "? aide",
@@ -865,9 +696,8 @@ fn render_help(frame: &mut Frame, area: Rect, app: &App) {
 fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     // Une seule ligne : les touches de la vue, le reste est dans l'aide (`?`).
-    let mut lines = vec![
-        "q quitter · Tab onglet · s tri · t thème · h accueil · / épingler · ? aide".to_string(),
-    ];
+    let mut lines =
+        vec!["q quitter · / épingler · Entrée logs · s tri · t thème · ? aide".to_string()];
     // Sélecteur de thème en direct : le nom courant et les autres, tant que `t` est pressé.
     if app.theme_notice {
         let others = theme::NAMES
@@ -1084,12 +914,13 @@ mod tests {
         }
     }
 
-    /// Panneau de logs ouvert : lignes lues, puis « chargement », puis la raison de l'échec.
+    /// Panneau de logs (carte sélectionnée, `Entrée`) : lignes lues, « chargement », raison de l'échec.
     #[test]
-    fn le_panneau_de_logs_affiche_lignes_chargement_et_raison() {
+    fn les_logs_de_la_carte_affichent_lignes_chargement_et_raison() {
         let mut app = app_with_host();
         app.entities = vec![service("nginx.service", 1.0, 1024, Status::Running)];
-        app.tab = Tab::Logs;
+        app.pinned = vec!["nginx.service".into()];
+        app.detail = true;
         app.logs_open = Some("nginx.service".into());
         app.log_lines = vec!["10:00 worker started".into()];
 
@@ -1106,9 +937,9 @@ mod tests {
         assert!(s.contains("journalctl : absent sur cet hôte"), "{s}");
     }
 
-    /// Onglet Incidents : code de sortie et OOM dans la liste, avertissements du journal en bas.
+    /// Ce que l'onglet Incidents affichait, porté sur la carte : état, code de sortie, OOM.
     #[test]
-    fn longlet_incidents_affiche_exit_oom_et_le_journal() {
+    fn la_carte_porte_letat_le_code_de_sortie_et_oom() {
         let mut app = app_with_host();
         let mut mort = service("api-legacy", 0.0, 0, Status::Exited);
         mort.exit = Some(crate::source::ExitInfo {
@@ -1116,29 +947,20 @@ mod tests {
             oom_killed: true,
             finished: None,
         });
-        let mut ok = service("nginx.service", 1.0, 1024, Status::Running);
-        ok.restarts = 0;
-        ok.exit = None;
-        app.entities = vec![mort.clone(), ok];
-        app.tab = Tab::Incidents;
-        app.warnings = vec![(
-            "nginx.service".into(),
-            "worker process exited with code 1".into(),
-        )];
+        app.entities = vec![mort];
+        app.pinned = vec!["api-legacy".into()];
 
         let s = screen(&app, 110, 30);
-        assert_eq!(app.rows().len(), 1, "{s}");
         assert!(s.contains("Exited 137 oom"), "{s}");
-        assert!(s.contains("worker process exited with code 1"), "{s}");
-        assert!(s.contains("journal (5 min)"), "{s}");
-        assert!(!s.contains("api-legacy.service"), "{s}");
+        assert!(s.contains("api-legacy"), "{s}");
     }
 
-    /// Graphe de la sélection : points braille U+2800, étiquettes cpu/ram.
+    /// Graphe de la carte sélectionnée : points braille U+2800, étiquettes cpu/ram.
     #[test]
     fn le_graphe_dessine_la_serie_de_la_selection() {
         let mut app = app_with_host();
         app.entities = vec![service("nginx.service", 42.0, 1024, Status::Running)];
+        app.pinned = vec!["nginx.service".into()];
         app.series.insert(
             "nginx.service".into(),
             (0..80)
@@ -1155,11 +977,12 @@ mod tests {
         );
     }
 
-    /// Sélection sans série (premier tick) : le panneau reste, il ne panique pas.
+    /// Carte sélectionnée sans série (premier tick) : le panneau reste, il ne panique pas.
     #[test]
     fn le_graphe_dune_selection_sans_serie_restera_affiche() {
         let mut app = app_with_host();
         app.entities = vec![service("nginx.service", 1.0, 1024, Status::Running)];
+        app.pinned = vec!["nginx.service".into()];
         let s = screen(&app, 100, 24);
         assert!(s.contains("graphe nginx.service"), "{s}");
         assert!(s.contains("série en cours"), "{s}");
@@ -1251,27 +1074,21 @@ mod tests {
         assert_eq!(s, "0 1 2 3 4 5 6 7 +4", "{s}");
     }
 
+    /// La zone de recherche porte l'ordre du tri (`s`) sur toutes les entités, pas seulement les cartes.
     #[test]
-    fn listecolonnes_et_tri_affiche() {
+    fn la_recherche_liste_dans_lordre_du_tri() {
         let mut app = App::new();
         app.entities = vec![
             service("b.service", 1.0, 1024, Status::Running),
             service("a.service", 9.0, 4096, Status::Failed),
         ];
         app.sort = crate::source::SortKey::Mem;
-        // Ce que font `apply` et `cycle_sort` : la liste est triée avant d'être rendue.
+        // Ce que font `apply` et `cycle_sort` : les entités sont triées avant d'être rendues.
         crate::source::sort_entities(&mut app.entities, app.sort);
+        app.picker = true;
+        app.filtering = true;
         let screen = screen(&app, 90, 20);
-        for expected in [
-            "nom",
-            "statut",
-            "cpu",
-            "ram",
-            "uptime",
-            "rst",
-            "ram*",
-            "a.service",
-        ] {
+        for expected in ["a.service", "b.service", "Failed", "9.0% cpu", "épingler"] {
             assert!(screen.contains(expected), "{expected} : {screen}");
         }
         // Tri par RAM : la ligne la plus grosse est en tête.
@@ -1340,12 +1157,11 @@ mod tests {
         for key in [
             "q quitter",
             "g/G",
-            "Entrée détail",
+            "Entrée logs",
             "s tri",
             "t thème",
             "r rafraîchir",
             "/ rechercher",
-            "h accueil",
             "d désépingle",
         ] {
             assert!(screen.contains(key), "{key} : {screen}");
@@ -1353,25 +1169,29 @@ mod tests {
     }
 
     #[test]
-    fn entree_affiche_le_détail_de_la_selection() {
+    fn entree_agrandit_les_logs_de_la_carte() {
         let mut app = App::new();
         app.detail = true;
         let mut e = service("nginx.service", 0.0, 0, Status::Failed);
-        e.labels = vec!["web".into()];
         e.exit = Some(crate::source::ExitInfo {
             code: Some(1),
             oom_killed: true,
             finished: Some("2026-11-28T09:41:02Z".into()),
         });
         app.entities = vec![e];
+        app.pinned = vec!["nginx.service".into()];
+        app.logs_open = Some("nginx.service".into());
+        app.set_logs(
+            "nginx.service",
+            Ok(vec!["worker exited with code 1".into()]),
+        );
         let screen = screen(&app, 100, 24);
         for expected in [
             "nginx.service",
-            "source systemd",
-            "pids 3",
-            "labels web",
-            "code 1 · OOM",
-            "2026-11-28T09:41:02Z",
+            "systemd",
+            "Failed 1 oom",
+            "logs nginx.service",
+            "worker exited with code 1",
         ] {
             assert!(screen.contains(expected), "{expected} : {screen}");
         }
@@ -1487,10 +1307,9 @@ mod tests {
         }
     }
 
-    /// Accueil avec deux cartes épinglées : un service (sans compteur réseau) et un container.
+    /// Écran avec deux cartes épinglées : un service (sans compteur réseau) et un container.
     fn app_epingle(names: &[&str]) -> App {
         let mut app = App::new();
-        app.home = true;
         app.entities = vec![service("nginx.service", 12.5, 36_700_160, Status::Running)];
         app.entities.push(container("grafana"));
         app.pinned = names.iter().map(|n| (*n).to_string()).collect();
@@ -1543,7 +1362,7 @@ mod tests {
     }
 
     #[test]
-    fn laccueil_vide_indique_la_recherche() {
+    fn lecran_vide_indique_la_recherche() {
         let app = app_epingle(&[]);
         let screen = screen(&app, 100, 30);
         assert!(screen.contains("aucune carte épinglée"), "{screen}");
@@ -1556,7 +1375,7 @@ mod tests {
         app.picker = true;
         app.filtering = true;
         let zone = screen(&app, 100, 30);
-        assert!(zone.contains("épingler sur l'accueil"), "{zone}");
+        assert!(zone.contains("rechercher et épingler"), "{zone}");
         assert!(zone.contains("* grafana"), "{zone}");
         assert!(zone.contains("nginx.service"), "{zone}");
         assert!(zone.contains("épingle"), "{zone}");
@@ -1567,7 +1386,7 @@ mod tests {
     }
 
     #[test]
-    fn laccueil_rend_sur_un_ecran_etroit() {
+    fn les_cartes_rendent_sur_un_ecran_etroit() {
         let app = app_epingle(&["nginx.service", "grafana", "un.autre.service"]);
         for (w, h) in [(60, 18), (80, 24), (200, 60)] {
             let s = screen(&app, w, h);

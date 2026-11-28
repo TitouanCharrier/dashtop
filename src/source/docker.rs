@@ -154,7 +154,7 @@ impl Source for DockerSource {
             }
 
             // Les containers morts et supprimés ne sont plus dans `list_containers` : le flux
-            // d'événements est ce qui les ramène dans l'onglet Incidents.
+            // d'événements est ce qui les ramène sur une carte.
             let present: HashSet<String> = out.iter().map(|e| e.unit.clone()).collect();
             for e in event_entities(&docker, self.name).await {
                 if !present.contains(&e.unit) {

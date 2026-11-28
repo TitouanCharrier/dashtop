@@ -3,7 +3,7 @@ source: tests/snapshots.rs
 expression: render(&app)
 ---
 ┌ serveur ─────────────────────────────────────────────────────────────────────────────────────────┐
-│dashtop  Logs  entités 0                                                                          │
+│dashtop  0 cartes  entités 0                                                                      │
 │load 0.24 0.51 0.40  up 3h25  cpu 7.8%  ram 2.0Gi/8.0Gi                                           │
 │swap 0B/2.0Gi  disque 20.0Gi/90.0Gi  cœurs 12 3                                                   │
 │sources systemd ✓ ok  docker ✓ ok                                                                 │
@@ -17,18 +17,18 @@ expression: render(&app)
 │cpu  série en cours …                                                                             │
 │ram  série en cours …                                                                             │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌Logs──────────────────────────────────────────────────────────────────────────────────────────────┐
-│nom                                             statut          cpu*    ram       uptime      rst │
+┌ cartes ──────────────────────────────────────────────────────────────────────────────────────────┐
+│aucune carte épinglée                                                                             │
+│/  rechercher puis Entrée : épingle le service ou le container                                    │
+│d  vider l'écran · ? aide                                                                         │
+│                                                                                                  │
+│                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ logs nginx.service ──────────────────────────────────────────────────────────────────────────────┐
+┌ logs  ───────────────────────────────────────────────────────────────────────────────────────────┐
 │10:00 worker started                                                                              │
 │10:01 ready                                                                                       │
 │                                                                                                  │
 │                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
-│                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
-q quitter · Tab onglet · s tri · t thème · h accueil · / épingler · ? aide
+q quitter · / épingler · Entrée logs · s tri · t thème · ? aide

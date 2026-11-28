@@ -1,56 +1,18 @@
-//! État de l'application : dernier snapshot, sélection, onglet, filtre, tri, thème, historique.
+//! État de l'application : dernier snapshot, cartes épinglées, sélection, filtre, tri, thème, historique.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::host::Host;
 pub use crate::source::Snapshot;
-use crate::source::{sort_entities, Entity, Kind, SourceStatus, Status};
+use crate::source::{sort_entities, Entity, SourceStatus};
 use crate::ui::theme::{self, Theme};
 
 pub const SERIES_LEN: usize = 300;
 /// Cartes épinglées sur l'écran d'accueil : au-delà, l'écran ne tient plus en 2 colonnes.
 pub const PINS_MAX: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
-    Services,
-    Containers,
-    Incidents,
-    Logs,
-}
-
-impl Tab {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Services => "Services",
-            Self::Containers => "Containers",
-            Self::Incidents => "Incidents",
-            Self::Logs => "Logs",
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Services => Self::Containers,
-            Self::Containers => Self::Incidents,
-            Self::Incidents => Self::Logs,
-            Self::Logs => Self::Services,
-        }
-    }
-
-    fn prev(self) -> Self {
-        match self {
-            Self::Services => Self::Logs,
-            Self::Containers => Self::Services,
-            Self::Incidents => Self::Containers,
-            Self::Logs => Self::Incidents,
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct App {
-    pub tab: Tab,
     pub entities: Vec<Entity>,
     pub sources: Vec<(&'static str, SourceStatus)>,
     pub host: Host,
@@ -62,15 +24,13 @@ pub struct App {
     pub running: bool,
     /// Filtre saisi par `/`, porté sur le nom (insensible à la casse).
     pub filter: String,
-    /// Saisie de filtre en cours : les touches vont dans `filter`, plus dans la liste.
+    /// Saisie de filtre en cours : les touches vont dans `filter`, plus dans les cartes.
     pub filtering: bool,
-    /// Panneau de détail de la sélection (`Entrée`).
+    /// Logs de la carte sélectionnée en grand (`Entrée`) ; fermé, chaque carte garde sa zone.
     pub detail: bool,
     /// Aide clavier affichée (`?`).
     pub help: bool,
-    /// Avertissements du journal sur les unités suivies (onglet Incidents).
-    pub warnings: Vec<(String, String)>,
-    /// Unité dont le panneau de logs est ouvert (`Entrée` dans l'onglet Logs).
+    /// Unité dont la zone de logs est lue (`journalctl`, une seule à la fois).
     pub logs_open: Option<String>,
     /// Lignes lues : vides pendant le chargement.
     pub log_lines: Vec<String>,
@@ -86,11 +46,9 @@ pub struct App {
     pub counters: HashMap<String, (u64, u64)>,
     /// Écart entre deux échantillons : la base de temps des octets/s.
     pub since: Option<std::time::Instant>,
-    /// Écran d'accueil : les cartes épinglées, `h`. La liste est l'autre vue.
-    pub home: bool,
-    /// Entités épinglées, dans l'ordre d'épinglage (`f` puis `Entrée`).
+    /// Entités épinglées, dans l'ordre d'épinglage (`/` puis `Entrée`). Seule vue de l'application.
     pub pinned: Vec<String>,
-    /// Zone de recherche ouverte (`f`).
+    /// Zone de recherche ouverte (`/`).
     pub picker: bool,
     /// Refus d'épinglage affiché à l'écran : « 8 cartes maximum », jamais un épinglage muet.
     pub pin_notice: String,
@@ -111,7 +69,6 @@ impl Default for App {
 impl App {
     pub fn new() -> Self {
         Self {
-            tab: Tab::Services,
             entities: Vec::new(),
             sources: Vec::new(),
             host: Host::default(),
@@ -124,7 +81,6 @@ impl App {
             filtering: false,
             detail: false,
             help: false,
-            warnings: Vec::new(),
             logs_open: None,
             log_lines: Vec::new(),
             log_error: None,
@@ -132,7 +88,6 @@ impl App {
             series: HashMap::new(),
             counters: HashMap::new(),
             since: None,
-            home: false,
             pinned: Vec::new(),
             picker: false,
             pin_notice: String::new(),
@@ -143,14 +98,13 @@ impl App {
     }
 
     /// App de la boucle réelle : thème et tri de la config, sonde journal déjà rendue.
-    /// Démarre sur l'écran d'accueil : les cartes épinglées (`/` ouvre la recherche).
+    /// Démarre sur les cartes épinglées : `/` ouvre la recherche.
     pub fn start(cfg: &crate::Config, logs: SourceStatus) -> Self {
         Self {
             theme: theme::resolve(&cfg.theme, &cfg.themes),
             sort: cfg.sort,
             icons: cfg.icons,
             logs,
-            home: true,
             ..Self::new()
         }
     }
@@ -159,7 +113,6 @@ impl App {
         self.entities = snap.entities;
         self.sources = snap.sources;
         self.host = snap.host;
-        self.warnings = snap.warnings;
         // Le tri d'affichage est celui de l'écran (`s`), pas celui du collecteur.
         sort_entities(&mut self.entities, self.sort);
         let totals = self.totals();
@@ -176,7 +129,7 @@ impl App {
         self.since = Some(snap.taken);
         self.push_series(dt);
         self.clamp();
-        self.sync_home_logs();
+        self.sync_logs();
     }
 
     /// Anneau CPU/RAM/réseau/écriture par entité, ce que dessinent le graphe et les cartes.
@@ -212,30 +165,12 @@ impl App {
         }
     }
 
-    /// Lignes affichées pour l'écran courant, dans l'ordre du tri en cours.
-    /// Accueil (`h`) : les cartes épinglées, dans l'ordre d'épinglage. Une entité épinglée qui a
-    /// disparu de la collecte disparaît de l'accueil, son épinglage revient si elle revient.
+    /// Cartes affichées : les entités épinglées, dans l'ordre d'épinglage. Une entité épinglée qui
+    /// a disparu de la collecte disparaît de l'écran, son épinglage revient si elle revient.
     pub fn rows(&self) -> Vec<usize> {
-        if self.home {
-            return self
-                .pinned
-                .iter()
-                .filter_map(|name| self.entities.iter().position(|e| &e.name == name))
-                .collect();
-        }
-        let needle = self.filter.to_lowercase();
-        self.entities
+        self.pinned
             .iter()
-            .enumerate()
-            .filter(|(_, e)| match self.tab {
-                Tab::Services => e.kind == Kind::Service,
-                Tab::Containers => e.kind == Kind::Container,
-                // Incidents : ce qui est cassé, ce qui redémarre, ce qui est mort avec un code.
-                Tab::Incidents => e.status == Status::Failed || e.restarts > 0 || e.exit.is_some(),
-                Tab::Logs => true,
-            })
-            .filter(|(_, e)| needle.is_empty() || e.name.to_lowercase().contains(&needle))
-            .map(|(i, _)| i)
+            .filter_map(|name| self.entities.iter().position(|e| &e.name == name))
             .collect()
     }
 
@@ -272,28 +207,17 @@ impl App {
             // Au-delà de la borne, un épinglage de plus ne fait pas déborder l'écran : il est refusé.
             None => self.pin_notice = format!("{name} : {PINS_MAX} cartes maximum"),
         }
-        self.sync_home_logs();
+        self.sync_logs();
     }
     /// `d` : accueil vide (les épinglages sont dans la mémoire du processus, pas dans la config).
     pub fn clear_pins(&mut self) {
         self.pinned.clear();
         self.selected = 0;
         self.pin_notice.clear();
-        self.sync_home_logs();
+        self.sync_logs();
     }
 
-    /// `h` : bascule accueil / liste. La zone de recherche se ferme avec l'écran.
-    pub fn toggle_home(&mut self) {
-        self.picker = false;
-        self.home = !self.home;
-        self.close_logs();
-        self.selected = 0;
-        self.pin_notice.clear();
-        self.clamp();
-        self.sync_home_logs();
-    }
-
-    /// Déplacement dans la zone de recherche (la sélection est partagée avec la liste).
+    /// Déplacement dans la zone de recherche (la sélection est partagée avec les cartes).
     pub fn move_picker(&mut self, delta: isize) {
         let len = self.picker_rows().len() as isize;
         if len == 0 {
@@ -326,7 +250,7 @@ impl App {
         }
         let next = (self.selected as isize + delta).clamp(0, len - 1);
         self.selected = next as usize;
-        self.sync_home_logs();
+        self.sync_logs();
     }
 
     pub fn jump(&mut self, top: bool) {
@@ -335,44 +259,10 @@ impl App {
         } else {
             self.rows().len().saturating_sub(1)
         };
-        self.sync_home_logs();
+        self.sync_logs();
     }
 
-    /// Tab : l'onglet prime sur l'accueil, la liste reprend l'écran.
-    pub fn next_tab(&mut self) {
-        self.close_logs();
-        self.home = false;
-        self.tab = self.tab.next();
-        self.selected = 0;
-    }
-
-    pub fn prev_tab(&mut self) {
-        self.close_logs();
-        self.home = false;
-        self.tab = self.tab.prev();
-        self.selected = 0;
-    }
-
-    /// `Entrée` dans l'onglet Logs : ouvre ou ferme le panneau de la sélection.
-    /// La lecture elle-même est lancée par la boucle (`logs_open` passé à `Some`), jamais ici.
-    pub fn toggle_logs(&mut self) {
-        if self.logs_open.is_some() {
-            return self.close_logs();
-        }
-        let unit = self.current().map(|e| e.unit.clone());
-        self.logs_open = unit;
-        self.log_lines.clear();
-        self.log_error = None;
-    }
-
-    /// Fermeture du panneau : la boucle tue le subprocess à la lecture (Architecture.md).
-    pub fn close_logs(&mut self) {
-        self.logs_open = None;
-        self.log_lines.clear();
-        self.log_error = None;
-    }
-
-    /// Résultat de la lecture, ignoré si le panneau a été fermé entre-temps.
+    /// Résultat de la lecture, ignoré si la sélection a changé entre-temps.
     pub fn set_logs(&mut self, unit: &str, out: Result<Vec<String>, String>) {
         if self.logs_open.as_deref() != Some(unit) {
             return;
@@ -387,12 +277,9 @@ impl App {
         }
     }
 
-    /// Accueil : la zone de logs lit la carte sélectionnée, sans touche de plus. La lecture est
-    /// lancée par la boucle sur `logs_open`, jamais ici.
-    fn sync_home_logs(&mut self) {
-        if !self.home {
-            return;
-        }
+    /// La zone de logs lit la carte sélectionnée, sans touche de plus. La lecture est lancée par
+    /// la boucle sur `logs_open`, jamais ici.
+    fn sync_logs(&mut self) {
         let unit = self.current().map(|e| e.unit.clone());
         if self.logs_open != unit {
             self.logs_open = unit;
@@ -492,39 +379,22 @@ mod tests {
         }
     }
 
-    #[test]
-    fn onglet_services_ne_garde_que_les_services() {
-        let mut app = App::new();
-        app.apply(snap(vec![
-            entity(Kind::Service, "nginx", Status::Running),
-            entity(Kind::Container, "grafana", Status::Running),
-        ]));
-        assert_eq!(app.rows().len(), 1);
-        assert_eq!(app.current().unwrap().name, "nginx");
+    /// Épinglage direct, ce que `toggle_pin` et `clear_pins` font : la zone de logs suit.
+    fn pin(app: &mut App, names: &[&str]) {
+        app.pinned = names.iter().map(|n| (*n).to_string()).collect();
+        app.selected = 0;
+        app.sync_logs();
     }
 
     #[test]
-    fn onglet_incidents_ne_garde_que_les_echecs() {
-        let mut app = App::new();
-        app.apply(snap(vec![
-            entity(Kind::Service, "ok", Status::Running),
-            entity(Kind::Service, "casse", Status::Failed),
-        ]));
-        app.next_tab();
-        app.next_tab();
-        assert_eq!(app.tab, Tab::Incidents);
-        assert_eq!(app.rows().len(), 1);
-        assert_eq!(app.current().unwrap().name, "casse");
-    }
-
-    #[test]
-    fn selection_reste_dans_la_liste_quand_la_liste_retrcit() {
+    fn selection_reste_sur_la_carte_quand_une_carte_part() {
         let mut app = App::new();
         app.apply(snap(vec![
             entity(Kind::Service, "a", Status::Running),
             entity(Kind::Service, "b", Status::Running),
             entity(Kind::Service, "c", Status::Running),
         ]));
+        app.pinned = vec!["a".into(), "b".into(), "c".into()];
         app.move_selection(2);
         assert_eq!(app.selected, 2);
         app.apply(snap(vec![entity(Kind::Service, "a", Status::Running)]));
@@ -540,19 +410,6 @@ mod tests {
         app.move_selection(-3);
         assert_eq!(app.selected, 0);
         assert!(app.current().is_none());
-    }
-
-    #[test]
-    fn cycles_onglets() {
-        let mut app = App::new();
-        for _ in 0..4 {
-            app.next_tab();
-        }
-        assert_eq!(app.tab, Tab::Services);
-        for _ in 0..4 {
-            app.prev_tab();
-        }
-        assert_eq!(app.tab, Tab::Services);
     }
 
     #[test]
@@ -607,6 +464,7 @@ mod tests {
             entity(Kind::Service, "b", Status::Running),
             entity(Kind::Service, "c", Status::Running),
         ]));
+        app.pinned = vec!["a".into(), "b".into(), "c".into()];
         app.jump(false);
         assert_eq!(app.selected, 2);
         assert_eq!(app.current().unwrap().name, "c");
@@ -619,19 +477,23 @@ mod tests {
     }
 
     #[test]
-    fn le_tri_s_applique_a_la_liste_affichee() {
+    fn le_tri_s_applique_a_lordre_de_la_recherche() {
         let mut app = App::new();
         app.apply(snap(vec![entity(Kind::Service, "aaa", Status::Running), {
             let mut e = entity(Kind::Service, "zzz", Status::Running);
             e.cpu_pct = 9.0;
             e
         }]));
-        assert_eq!(app.current().unwrap().name, "zzz", "tri par CPU par défaut");
+        assert_eq!(
+            app.picker_current().unwrap().name,
+            "zzz",
+            "tri par CPU par défaut"
+        );
         app.cycle_sort();
         assert_eq!(app.sort, crate::source::SortKey::Mem);
         app.cycle_sort();
         assert_eq!(app.sort, crate::source::SortKey::Name);
-        assert_eq!(app.current().unwrap().name, "aaa");
+        assert_eq!(app.picker_current().unwrap().name, "aaa");
         // Le cycle complet revient à son point de départ.
         for _ in 0..4 {
             app.cycle_sort();
@@ -650,43 +512,44 @@ mod tests {
         for c in "NGIN".chars() {
             app.push_filter(c);
         }
-        assert_eq!(app.rows().len(), 1, "filtre insensible à la casse");
-        assert_eq!(app.current().unwrap().name, "nginx.service");
-        app.pop_filter();
-        app.pop_filter();
-        app.pop_filter();
-        app.pop_filter();
-        assert_eq!(app.rows().len(), 2, "filtre vide = liste entière");
+        assert_eq!(app.picker_rows().len(), 1, "filtre insensible à la casse");
+        assert_eq!(app.picker_current().unwrap().name, "nginx.service");
+        for _ in 0..4 {
+            app.pop_filter();
+        }
+        assert_eq!(
+            app.picker_rows().len(),
+            2,
+            "filtre vide = toutes les entités"
+        );
         app.push_filter('x');
         app.clear_filter();
         assert!(app.filter.is_empty());
     }
 
     #[test]
-    fn le_filtre_ne_laisse_rien_sur_la_liste_vide() {
+    fn le_filtre_ne_laisse_rien_sur_la_recherche() {
         let mut app = App::new();
         app.apply(snap(vec![entity(Kind::Service, "nginx", Status::Running)]));
         app.push_filter('z');
-        assert!(app.rows().is_empty());
+        assert!(app.picker_rows().is_empty());
         assert_eq!(app.selected, 0);
-        assert!(app.current().is_none());
+        assert!(app.picker_current().is_none());
     }
 
-    /// Le panneau de logs suit la sélection, et se ferme : la boucle tue le subprocess à la
-    /// fermeture (`logs_open` passé à `None`).
+    /// La zone de logs suit la carte sélectionnée ; une carte qui part la referme (`logs_open` à
+    /// `None`), et la boucle tue le subprocess de lecture à ce moment-là.
     #[test]
-    fn le_panneau_de_logs_suivrent_la_selection_et_se_ferme() {
+    fn les_logs_suivent_la_carte_selectionnee() {
         let mut app = App::new();
         app.apply(snap(vec![entity(
             Kind::Service,
             "nginx.service",
             Status::Running,
         )]));
-        app.tab = Tab::Logs;
-
-        app.toggle_logs();
+        pin(&mut app, &["nginx.service"]);
         assert_eq!(app.logs_open.as_deref(), Some("nginx.service"));
-        assert!(app.log_lines.is_empty(), "panneau ouvert = chargement");
+        assert!(app.log_lines.is_empty(), "zone ouverte = chargement");
 
         app.set_logs(
             "nginx.service",
@@ -694,14 +557,14 @@ mod tests {
         );
         assert_eq!(app.log_lines.len(), 2);
 
-        // Un résultat qui arrive après la fermeture du panneau est jeté.
-        app.toggle_logs();
+        // La carte est désépinglée : un résultat qui arrive après est jeté.
+        app.clear_pins();
         assert_eq!(app.logs_open, None);
         app.set_logs("nginx.service", Ok(vec!["oublié".into()]));
         assert!(app.log_lines.is_empty());
 
-        // L'échec s'affiche : le panneau n'est jamais une surface muette.
-        app.toggle_logs();
+        // L'échec s'affiche : la zone n'est jamais une surface muette.
+        pin(&mut app, &["nginx.service"]);
         app.set_logs(
             "nginx.service",
             Err("journalctl : absent sur cet hôte".into()),
@@ -710,31 +573,6 @@ mod tests {
             app.log_error.as_deref(),
             Some("journalctl : absent sur cet hôte")
         );
-
-        // Changer d'onglet ferme le panneau.
-        app.next_tab();
-        assert_eq!(app.logs_open, None);
-        assert!(app.log_error.is_none());
-    }
-
-    #[test]
-    fn incidents_gardent_les_echecs_les_redemarrages_et_les_codes_de_sortie() {
-        let mut app = App::new();
-        let mut mort = entity(Kind::Container, "api-legacy", Status::Exited);
-        mort.exit = Some(crate::source::ExitInfo {
-            code: Some(137),
-            oom_killed: true,
-            finished: None,
-        });
-        let mut redemarre = entity(Kind::Service, "worker.service", Status::Running);
-        redemarre.restarts = 3;
-        app.apply(snap(vec![
-            entity(Kind::Service, "nginx.service", Status::Running),
-            mort,
-            redemarre,
-        ]));
-        app.tab = Tab::Incidents;
-        assert_eq!(app.rows().len(), 2, "{:?}", app.rows());
     }
 
     #[test]
@@ -760,7 +598,6 @@ mod tests {
         assert_eq!(app.theme.name, "nord");
         assert_eq!(app.sort, crate::source::SortKey::Mem);
         assert_eq!(app.logs.message(), "absent");
-        assert!(app.home, "l'écran d'accueil est l'écran de départ");
     }
 
     #[test]
@@ -790,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn laccueil_affiche_les_cartes_dans_lordre_d_epinglage() {
+    fn les_cartes_sont_affichees_dans_lordre_d_epinglage() {
         let mut app = App::new();
         app.apply(snap(vec![
             entity(Kind::Service, "a", Status::Running),
@@ -798,7 +635,6 @@ mod tests {
             entity(Kind::Service, "c", Status::Running),
         ]));
         app.pinned = vec!["c".into(), "a".into()];
-        app.toggle_home();
         assert_eq!(
             app.rows()
                 .iter()
@@ -820,22 +656,20 @@ mod tests {
             entity(Kind::Container, "grafana", Status::Running),
             entity(Kind::Container, "mort", Status::Exited),
         ]));
-        // La recherche n'obéit pas à l'onglet : services et containers, tous les statuts.
-        app.tab = Tab::Services;
+        // La recherche liste services et containers, tous les statuts.
         assert_eq!(app.picker_rows().len(), 3);
         app.filter = "graf".into();
         assert_eq!(app.picker_current().unwrap().name, "grafana");
     }
 
     #[test]
-    fn laccueil_fait_lire_la_carte_selectionnee() {
+    fn la_carte_selectionnee_est_lue() {
         let mut app = App::new();
         app.apply(snap(vec![
             entity(Kind::Service, "a", Status::Running),
             entity(Kind::Container, "b", Status::Running),
         ]));
-        app.pinned = vec!["b".into(), "a".into()];
-        app.toggle_home();
+        pin(&mut app, &["b", "a"]);
         assert_eq!(app.logs_open.as_deref(), Some("b"));
         app.move_selection(1);
         assert_eq!(app.logs_open.as_deref(), Some("a"));
@@ -843,23 +677,16 @@ mod tests {
         app.set_logs("a", Ok(vec!["ligne a".into()]));
         app.move_selection(0);
         assert_eq!(app.card_logs.get("a").unwrap(), &["ligne a"]);
-        app.toggle_home();
-        assert_eq!(app.logs_open, None, "la liste n'ouvre pas de logs");
     }
 
     #[test]
-    fn d_vide_laccueil_et_tab_rend_la_liste() {
+    fn d_vide_l_ecran_et_referme_la_zone_de_logs() {
         let mut app = App::new();
         app.apply(snap(vec![entity(Kind::Service, "a", Status::Running)]));
-        app.pinned = vec!["a".into()];
-        app.toggle_home();
+        pin(&mut app, &["a"]);
+        assert_eq!(app.logs_open.as_deref(), Some("a"));
         app.clear_pins();
         assert!(app.pinned.is_empty() && app.rows().is_empty());
-        assert_eq!(app.logs_open, None);
-        app.pinned = vec!["a".into()];
-        app.toggle_home();
-        app.next_tab();
-        assert!(!app.home);
         assert_eq!(app.logs_open, None);
     }
 }

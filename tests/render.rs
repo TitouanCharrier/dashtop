@@ -61,7 +61,6 @@ fn snapshot() -> Snapshot {
                 SourceStatus::Unavailable("/var/run/docker.sock: permission denied".into()),
             ),
         ],
-        warnings: Vec::new(),
     }
 }
 
@@ -80,15 +79,26 @@ fn screen(app: &App, w: u16, h: u16) -> String {
 }
 
 #[test]
-fn rend_une_liste_de_services() {
+fn rend_la_carte_du_service_epingle() {
+    let mut app = App::new();
+    app.pinned = vec!["nginx.service".into()];
+    app.apply(snapshot());
+    let screen = screen(&app, 120, 30);
+    assert!(screen.contains("nginx.service"), "{screen}");
+    assert!(screen.contains("ram 35.0Mi"), "{screen}");
+    assert!(screen.contains("1 cartes"), "{screen}");
+    // L'état d'une source absente est lisible à l'écran, pas dans un fichier de log.
+    assert!(screen.contains("docker x /var/run/docker.sock"), "{screen}");
+}
+
+/// Sans épinglage, l'écran le dit et donne la touche qui remplit.
+#[test]
+fn rend_lecran_sans_carte_epinglee() {
     let mut app = App::new();
     app.apply(snapshot());
     let screen = screen(&app, 80, 24);
-    assert!(screen.contains("nginx.service"), "{screen}");
-    assert!(screen.contains("35.0Mi"), "{screen}");
-    assert!(screen.contains("Services"), "{screen}");
-    // L'état d'une source absente est lisible à l'écran, pas dans un fichier de log.
-    assert!(screen.contains("docker x /var/run/docker.sock"), "{screen}");
+    assert!(screen.contains("aucune carte épinglée"), "{screen}");
+    assert!(screen.contains("/  rechercher"), "{screen}");
 }
 
 /// Header de l'hôte : load, CPU, RAM, swap, disque, uptime, état des sources.
@@ -136,12 +146,12 @@ fn rend_une_liste_vide_sans_paniquer() {
 }
 
 #[test]
-fn navigation_et_onglets_ne_paniquent_pas_sur_liste_vide() {
+fn navigation_sur_ecran_vide_ne_panique_pas() {
     let mut app = App::new();
     for _ in 0..10 {
         app.move_selection(1);
         app.move_selection(-1);
-        app.next_tab();
+        app.clear_pins();
     }
     assert!(screen(&app, 80, 24).contains("dashtop"));
 }
@@ -169,8 +179,8 @@ fn toutes_les_cles_de_v0_tombent() {
         labels: vec![],
         source: "docker",
     });
-    // La navigation teste les deux kinds : l'onglet Logs les affiche tous.
-    app.tab = dashtop::app::Tab::Logs;
+    // La navigation traverse les deux kinds : la recherche les liste tous.
+    app.pinned = vec!["nginx.service".into(), "grafana".into()];
     macro_rules! k {
         ($c:expr) => {
             dashtop::handle_key(&mut app, $c, KeyModifiers::NONE, &tick_tx)
@@ -185,24 +195,15 @@ fn toutes_les_cles_de_v0_tombent() {
     assert_eq!(app.selected, 1);
     k!(KeyCode::Char('g'));
     assert_eq!(app.selected, 0);
-    k!(KeyCode::Tab);
-    assert_eq!(app.tab, dashtop::app::Tab::Services);
-    k!(KeyCode::BackTab);
-    assert_eq!(app.tab, dashtop::app::Tab::Logs);
     k!(KeyCode::Char('s'));
     assert_eq!(app.sort, dashtop::source::SortKey::Mem);
     let theme = app.theme.name;
     k!(KeyCode::Char('t'));
     assert_ne!(app.theme.name, theme, "t change de thème");
 
-    // `Entrée` lit les logs dans l'onglet Logs, donne le détail des services.
+    // `Entrée` agrandit les logs de la carte, les remet à leur taille de carte.
     k!(KeyCode::Enter);
-    assert!(app.logs_open.is_some(), "Entrée ouvre le panneau de logs");
-    k!(KeyCode::Enter);
-    assert!(app.logs_open.is_none(), "Entrée referme le panneau");
-    k!(KeyCode::Tab);
-    k!(KeyCode::Enter);
-    assert!(app.detail);
+    assert!(app.detail, "Entrée agrandit les logs");
     k!(KeyCode::Enter);
     assert!(!app.detail);
     k!(KeyCode::Char('?'));
@@ -210,17 +211,21 @@ fn toutes_les_cles_de_v0_tombent() {
     k!(KeyCode::Char('?'));
     assert!(!app.help);
 
-    // `/` ouvre la saisie : les caractères vont dans le filtre, pas dans la liste.
-    app.tab = dashtop::app::Tab::Logs;
+    // `/` ouvre la saisie : les caractères vont dans le filtre, pas dans les cartes.
     k!(KeyCode::Char('/'));
     assert!(app.filtering);
     for c in ['g', 'r', 'a', 'f'] {
         k!(KeyCode::Char(c));
     }
     assert_eq!(app.filter, "graf");
-    assert_eq!(app.rows().len(), 1, "le filtre porte sur la liste");
+    assert_eq!(
+        app.picker_rows().len(),
+        1,
+        "le filtre porte sur la recherche"
+    );
     k!(KeyCode::Esc);
     assert!(!app.filtering && app.filter.is_empty());
+    assert_eq!(app.rows().len(), 2, "les cartes gardent les épinglages");
 
     // `r` réveille le collecteur : un tick est posé sur le canal.
     k!(KeyCode::Char('r'));
@@ -293,11 +298,9 @@ fn une_panique_journale_et_rend_le_terminal() {
 async fn ouverture_dun_log_ne_degrade_pas_le_framerate() {
     let cfg = dashtop::Config::default();
     let mut app = App::start(&cfg, SourceStatus::Ready);
+    app.pinned = vec!["nginx.service".into()];
     app.apply(snapshot());
-    app.home = false;
-    app.tab = dashtop::app::Tab::Logs;
-    app.toggle_logs();
-    assert!(app.logs_open.is_some(), "Entrée ouvre le panneau");
+    assert!(app.logs_open.is_some(), "la carte sélectionnée est lue");
 
     let entity = app.current().cloned().unwrap();
     let reading = tokio::spawn(async move { dashtop::logs::fetch(&cfg, &entity).await });
@@ -389,7 +392,7 @@ fn rendu_stable_en_80x24_et_200x50() {
             .map(|i| [i as f64 % 40.0, i as f64 * 1024.0, i as f64, i as f64 * 2.0])
             .collect(),
     );
-    app.warnings = vec![("nginx.service".into(), "worker exited".into())];
+    app.pinned = vec!["nginx.service".into()];
 
     for (w, h) in [(80, 24), (200, 50)] {
         let s = screen(&app, w, h);
@@ -407,9 +410,9 @@ fn rendu_stable_en_80x24_et_200x50() {
 }
 
 /// Le parcours demandé : `/` ouvre la recherche sur les services et containers actifs, `Entrée`
-/// épingle, l'accueil affiche la carte avec ses trois graphes et ses logs.
+/// épingle, la carte affiche ses graphes et ses logs.
 #[test]
-fn la_recherche_epingle_puis_laccueil_affiche_la_carte() {
+fn la_recherche_epingle_puis_la_carte_affiche_les_logs() {
     let (tick_tx, _tick_rx) = tokio::sync::mpsc::channel(4);
     let mut app = dashtop::App::start(&dashtop::Config::default(), SourceStatus::Ready);
     app.apply(snapshot());
@@ -436,14 +439,14 @@ fn la_recherche_epingle_puis_laccueil_affiche_la_carte() {
         };
     }
 
-    assert!(app.home, "l'app démarre sur l'accueil");
+    assert!(app.rows().is_empty(), "l'app démarre sans carte épinglée");
     let vide = screen(&app, 120, 40);
     assert!(vide.contains("aucune carte épinglée"), "{vide}");
 
     k!(KeyCode::Char('/'));
     assert!(app.picker && app.filtering, "/ ouvre la zone de recherche");
     let zone = screen(&app, 120, 40);
-    assert!(zone.contains("épingler sur l'accueil"), "{zone}");
+    assert!(zone.contains("rechercher et épingler"), "{zone}");
     assert!(
         zone.contains("nginx.service") && zone.contains("grafana"),
         "{zone}"
@@ -486,14 +489,11 @@ fn la_recherche_epingle_puis_laccueil_affiche_la_carte() {
 
     k!(KeyCode::Enter);
     assert!(app.detail, "Entrée agrandit les logs de la carte");
-    k!(KeyCode::Char('h'));
-    assert!(!app.home, "h rend la liste");
     assert!(
-        screen(&app, 120, 40).contains("nom"),
-        "la liste reprend l'écran"
+        screen(&app, 120, 40).contains("logs 9f1c"),
+        "les logs prennent la moitié basse"
     );
-    k!(KeyCode::Char('h'));
     k!(KeyCode::Char('d'));
-    assert!(app.pinned.is_empty(), "d vide l'accueil");
+    assert!(app.pinned.is_empty(), "d désépingle tout");
     assert!(screen(&app, 120, 40).contains("aucune carte épinglée"));
 }

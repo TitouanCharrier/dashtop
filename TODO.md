@@ -44,7 +44,7 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 ## 5. v0 — liste lisible
 - [x] Header hôte : load, CPU total + par cœur, RAM, swap, disque, uptime, état des sources
 - [x] Liste : nom | statut | CPU% | RAM | uptime | redémarrages, tri `s`, limite `limit`
-- [x] Clés : `q j k g G / Enter Tab s r t ?`
+- [x] Clés : `q j k g G / Enter Tab s r t ?` — `Tab` et `h` retirés au bloc 10
 - [x] Thème via `palette` + `theme.rs`, `--theme` > config
 - [x] Matrice de dégradation affichée à l'écran (les 6 lignes du tableau)
 - [x] Critère : démarre et rend sur une machine **sans** Docker **et sans** systemd
@@ -52,10 +52,10 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 ## 6. v1 — incidents & logs
 - [x] `logs.rs` : `journalctl -u X -n 200 -o json` subprocess borné + timeout, tué à la sortie du panneau
 - [x] Logs container : `container_logs` avec `tail`/`since`/`timestamps`
-- [x] Onglet Incidents : exit code, OOM, restarts, flux `events` Docker (borné)
-- [x] Poll `journalctl --since "5 min ago" -p warning` pour les unités suivies
+- [x] Onglet Incidents : exit code, OOM, restarts, flux `events` Docker (borné) — vue retirée au bloc 10
+- [x] Poll `journalctl --since "5 min ago" -p warning` pour les unités suivies — retiré au bloc 10
 - [x] Critère : ouverture d'un log ne dégrade pas le framerate
-- [x] Tests `insta` : un snapshot par onglet (vide / plein / dégradé)
+- [x] Tests `insta` : un snapshot par onglet (vide / plein / dégradé) — un par état depuis le bloc 10
 
 ## 7. v1.5 — look btop
 - [x] Graphe braille (U+2800) de la série CPU/RAM de la sélection
@@ -85,7 +85,8 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 - [x] `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre tapé,
       flèches, `Entrée` épingle (8 cartes max, refus affiché à l'écran), `Échap` ferme
 - [x] Écran d'accueil (`h`, écran de départ) : les cartes épinglées en deux colonnes, dans l'ordre
-      d'épinglage ; `d` vide l'accueil ; une entité épinglée qui part laisse sa carte partir
+      d'épinglage ; `d` vide l'accueil ; une entité épinglée qui part laisse sa carte partir — `h` et la
+      liste retirés au bloc 10, l'accueil est devenu le seul écran
 - [x] Carte : ascii art reconnaissable (nginx, postgres, docker, grafana…, repli engrenage/caisson),
       CPU %, RAM, pids, trois graphes braille (CPU, réseau, écriture disque), zone de logs
 - [x] Compteurs réseau et écriture disque par entité (`io.stat`, `/proc/<pid>/io`, `networks` et `blkio`
@@ -94,6 +95,17 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 - [x] Logs : la carte sélectionnée est lue par la boucle (un seul subprocess), les autres cartes gardent
       les dernières lignes déjà lues ; `Entrée` agrandit les logs de la carte
 - [x] Critère : accueil rendu en 60×18, 80×24 et 200×60 sans panic, grille de cartes bornée
+
+## 10. Vue unique : les cartes
+
+- [x] Retrait des vues Services / Containers / Incidents / Logs : seul écran = la grille des cartes
+      épinglées (`Tab`, `h`, la liste et le panneau de détail disparaissent)
+- [x] Le tri `s` ne porte plus que sur l'ordre de la zone de recherche
+- [x] Statut, code de sortie, OOM, uptime et redémarrages portés sur le titre et les compteurs de la carte
+- [x] Avertissements du journal (`journalctl -p warning`, 5 min) retirés avec la vue Incidents : les logs
+      de la carte sélectionnée se lisent sur place, `Entrée` les agrandit
+- [x] Clés : `q j k g G / Entrée d s r t ? Échap`
+- [x] Critère : snapshots `insta` par état (vide / plein / dégradé), cartes puis logs agrandis
 
 ## Différé (v2+)
 

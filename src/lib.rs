@@ -145,7 +145,6 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
             // Dans la zone de recherche, Entrée épingle la ligne courante et la zone reste ouverte.
             KeyCode::Enter if app.picker => app.toggle_pin(),
             KeyCode::Enter => app.filtering = false,
-            KeyCode::Tab => app.filtering = false,
             _ => {}
         }
         return;
@@ -163,8 +162,6 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
         (KeyCode::Char('g'), KeyModifiers::NONE) => app.jump(true),
         (KeyCode::Char('G') | KeyCode::PageDown, _) => app.jump(false),
         (KeyCode::Char('g'), KeyModifiers::CONTROL) | (KeyCode::PageUp, _) => app.jump(true),
-        (KeyCode::Tab, _) => app.next_tab(),
-        (KeyCode::BackTab, _) => app.prev_tab(),
         (KeyCode::Char('s'), _) => app.cycle_sort(),
         (KeyCode::Char('t'), _) => app.cycle_theme(),
         (KeyCode::Char('r'), _) => {
@@ -172,10 +169,7 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
             let _ = tick.try_send(());
         }
         (KeyCode::Char('?'), _) => app.help = !app.help,
-        // `Entrée` lit les logs là où l'arrêt d'une entité se consulte (Logs, Incidents).
-        (KeyCode::Enter, _) if matches!(app.tab, app::Tab::Logs | app::Tab::Incidents) => {
-            app.toggle_logs();
-        }
+        // `Entrée` agrandit les logs de la carte sélectionnée, les remet à leur taille de carte.
         (KeyCode::Enter, _) => app.detail = !app.detail,
         // Recherche-épinglage : la zone s'ouvre sur `/`, se ferme sur Échap.
         (KeyCode::Char('/'), _) => {
@@ -184,7 +178,6 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
             app.selected = 0;
         }
         (KeyCode::Esc, _) if app.picker => app.picker = false,
-        (KeyCode::Char('h'), _) => app.toggle_home(),
         (KeyCode::Char('d'), _) => app.clear_pins(),
         _ => {}
     }

@@ -1,9 +1,10 @@
-//! Cas 58 : un snapshot `insta` par onglet, dans les trois états du dashboard
-//! (vide / plein / dégradé). Regénération : `INSTA_UPDATE=always cargo nextest run`.
+//! Cas 58 : un snapshot `insta` par état du dashboard (vide / plein / dégradé), vue unique :
+//! les cartes épinglées, puis les logs agrandis par `Entrée`.
+//! Regénération : `INSTA_UPDATE=always cargo nextest run`.
 
 use std::time::{Duration, Instant};
 
-use dashtop::app::{App, Tab};
+use dashtop::app::App;
 use dashtop::host::{Disk, Host, Mem};
 use dashtop::source::{Entity, ExitInfo, Kind, Snapshot, SourceStatus, Status};
 use ratatui::backend::TestBackend;
@@ -81,10 +82,6 @@ fn snapshot() -> Snapshot {
             ("systemd", SourceStatus::Ready),
             ("docker", SourceStatus::Ready),
         ],
-        warnings: vec![(
-            "worker.service".into(),
-            "worker process exited with code 1".into(),
-        )],
     }
 }
 
@@ -105,13 +102,17 @@ fn snapshot_degrade() -> Snapshot {
             ),
             ("podman", SourceStatus::Unavailable("No such file".into())),
         ],
-        warnings: Vec::new(),
     }
 }
 
-fn app(tab: Tab, etat: &str) -> App {
+fn app(etat: &str) -> App {
     let mut app = App::new();
-    app.tab = tab;
+    // Cartes de référence : un service, un container, un container mort.
+    app.pinned = vec![
+        "nginx.service".into(),
+        "grafana".into(),
+        "api-legacy".into(),
+    ];
     match etat {
         "vide" => {
             app.apply(snapshot_empty());
@@ -144,7 +145,6 @@ fn snapshot_empty() -> Snapshot {
             ("systemd", SourceStatus::Ready),
             ("docker", SourceStatus::Ready),
         ],
-        warnings: Vec::new(),
     }
 }
 
@@ -167,17 +167,14 @@ fn render(app: &App) -> String {
         .join("\n")
 }
 
-/// 4 onglets × 3 états = 12 images de référence.
+/// 3 états × 2 panneaux (cartes, logs agrandis par `Entrée`) = 6 images de référence.
 #[test]
-fn un_snapshot_par_onglet_et_par_etat() {
-    for tab in [Tab::Services, Tab::Containers, Tab::Incidents, Tab::Logs] {
-        for etat in ["vide", "plein", "degrade"] {
-            let mut app = app(tab, etat);
-            if tab == Tab::Logs {
-                // Le panneau ouvert est l'état réel de l'onglet : il fait partie du snapshot.
-                app.logs_open = Some("nginx.service".into());
-            }
-            let name = format!("{}-{etat}", tab.label().to_lowercase());
+fn un_snapshot_par_etat_et_par_panneau() {
+    for etat in ["vide", "plein", "degrade"] {
+        for detail in [false, true] {
+            let mut app = app(etat);
+            app.detail = detail;
+            let name = format!("{}-{}", etat, if detail { "logs" } else { "cartes" });
             insta::assert_snapshot!(name.as_str(), render(&app));
         }
     }

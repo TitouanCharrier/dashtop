@@ -25,7 +25,6 @@ fn le_json_sort_sur_stdout_et_sort_sans_terminal() {
     assert!(v["entities"].is_array(), "{v}");
     assert_eq!(v["sources"].as_array().unwrap().len(), 3, "{v}");
     assert!(v["host"]["mem"]["total"].as_u64().unwrap() > 0, "{v}");
-    assert!(v["warnings"].is_array(), "{v}");
     // `taken` est une horloge monotone : il ne sort pas dans le JSON.
     assert!(v.get("taken").is_none(), "{v}");
 }

@@ -55,46 +55,6 @@ pub async fn journal(unit: &str) -> Result<Vec<String>, String> {
     Ok(rows.iter().map(line).collect())
 }
 
-/// `journalctl --since "5 min ago" -p warning` pour les unités suivies : le poll de l'étape
-/// d'incidents. Les unités non listées par le journal sont ignorées.
-///
-/// `shortcut: un subprocess par tour de collecte (>= 50 ms), fenêtre fixe de 5 min ; à remonter
-/// sur un flux `journalctl -f` si le parc est suivi en continu`.
-pub async fn warnings(units: &[String]) -> Vec<(String, String)> {
-    if units.is_empty() {
-        return Vec::new();
-    }
-    let mut args = vec![
-        "--since".into(),
-        "5 min ago".into(),
-        "-p".into(),
-        "warning".into(),
-        "-n".into(),
-        MAX_LINES.to_string(),
-        "-o".into(),
-        "json".into(),
-        "-q".into(),
-    ];
-    for u in units.iter().take(64) {
-        args.push("-u".into());
-        args.push(u.clone());
-    }
-    match run(&args).await {
-        Ok(rows) => rows
-            .iter()
-            .filter_map(|row| {
-                let unit = text(row, "_SYSTEMD_UNIT")?;
-                let msg = text(row, "MESSAGE")?;
-                Some((unit, msg))
-            })
-            .collect(),
-        Err(e) => {
-            tracing::debug!("poll journal : {e}");
-            Vec::new()
-        }
-    }
-}
-
 /// Logs d'un container : `tail` + `since` + `timestamps`, bornés à `MAX_LINES` lignes. Le flux est
 /// fini (`follow: false`), il se termine donc avec la requête. `since = 0` = tout l'historique.
 pub async fn container(socket: &Path, id: &str, since: i64) -> Result<Vec<String>, String> {
@@ -240,7 +200,6 @@ fn text(row: &Value, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[tokio::test]
     async fn la_sonde_repond_sans_paniquer() {
@@ -275,18 +234,6 @@ mod tests {
             Ok(lines) => assert!(lines.len() <= MAX_LINES),
             Err(reason) => assert!(!reason.is_empty(), "la raison doit être affichable"),
         }
-    }
-
-    #[tokio::test]
-    async fn le_poll_de_warnings_ne_bloque_pas_indefiniment() {
-        let start = Instant::now();
-        let out = warnings(&["non-existante.service".into()]).await;
-        assert!(
-            start.elapsed() < JOURNAL_TIMEOUT + Duration::from_millis(200),
-            "borné par le timeout : {:?}",
-            start.elapsed()
-        );
-        assert!(out.len() <= MAX_LINES);
     }
 
     #[tokio::test]

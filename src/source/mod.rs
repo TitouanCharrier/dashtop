@@ -122,8 +122,6 @@ pub struct Snapshot {
     pub sources: Vec<(&'static str, SourceStatus)>,
     /// Stats de l'hôte du tour (header). Voir `crate::host`.
     pub host: crate::host::Host,
-    /// Avertissements du journal sur les unités suivies (onglet Incidents). `crate::logs`.
-    pub warnings: Vec<(String, String)>,
 }
 
 /// Snapshot vide : ce que voit l'UI avant le premier échantillon.
@@ -134,7 +132,6 @@ impl Default for Snapshot {
             entities: Vec::new(),
             sources: Vec::new(),
             host: crate::host::Host::default(),
-            warnings: Vec::new(),
         }
     }
 }

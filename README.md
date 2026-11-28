@@ -100,18 +100,16 @@ Journal de dashtop : `$XDG_STATE_HOME/dashtop/dashtop.log`.
 
 ## Clés
 
-`q` quitter · `j`/`k` (ou flèches) déplacer · `g`/`G` premier/dernier · `/` rechercher et épingler ·
-`h` accueil / liste · `d` désépingle tout · `Entrée` détail, épingle dans la recherche, agrandit les
-logs de la carte à l'accueil (et lit les logs dans les onglets Logs et Incidents) · `Échap` ferme la
-recherche · `Tab`/`Shift-Tab` onglet · `s` tri · `t` thème (le pied liste les thèmes tant que `t` est
-pressé) · `r` rafraîchir · `?` aide.
+`q` quitter · `j`/`k` (ou flèches) carte sélectionnée · `g`/`G` première/dernière · `/` rechercher et
+épingler · `d` désépingle tout · `Entrée` épingle dans la recherche, agrandit les logs de la carte ·
+`Échap` ferme la recherche · `s` tri (ordre de la recherche) · `t` thème (le pied liste les thèmes tant
+que `t` est pressé) · `r` rafraîchir · `?` aide.
 
-## Accueil et cartes
+## Cartes épinglées
 
-L'app démarre sur l'accueil : les cartes épinglées. `/` ouvre la zone de recherche avec tous les
-services et containers de la machine, le filtre se tape directement, `Entrée` épingle la ligne courante
-(`*` = déjà épinglé), `Échap` referme. 8 cartes maximum, `h` bascule sur la liste des entités, `d` vide
-l'accueil. Les épinglages ne sont pas écrits dans la config.
+Vue unique : les cartes épinglées. `/` ouvre la zone de recherche avec tous les services et containers
+de la machine, le filtre se tape directement, `Entrée` épingle la ligne courante (`*` = déjà épinglé),
+`Échap` referme. 8 cartes maximum, `d` vide l'écran. Les épinglages ne sont pas écrits dans la config.
 
 ```
 ┌ nginx.service ──────────────┐   ____       cpu  12.5%  ram 35.0Mi
@@ -194,7 +192,7 @@ dashtop --json | jq '.entities[] | select(.status=="Failed") | .name'
 ```
 
 Une ligne, un échantillon : `published` (époque Unix), `host`, `entities`, `sources` (avec la raison
-de chaque source absente), `warnings`. `dashtop` n'ouvre pas de terminal dans ce mode.
+de chaque source absente). `dashtop` n'ouvre pas de terminal dans ce mode.
 
 ## Limites connues
 
@@ -202,11 +200,11 @@ de chaque source absente), `warnings`. `dashtop` n'ouvre pas de terminal dans ce
 - CPU % = delta de compteurs cumulatifs entre deux échantillons ; le premier tick d'une entité
   affiche 0.0, c'est normal.
 - Collecte séquentielle par source : au-delà de ~300 containers, le timeout de 900 ms du tick
-  coupe la source (`Degraded: timeout`) — la liste reste lisible, l'état est à l'écran.
-- Logs = `journalctl` en subprocess borné (200 lignes, 5 s), tué quand le panneau se ferme ;
+  coupe la source (`Degraded: timeout`) — l'écran reste lisible, l'état est affiché.
+- Logs = `journalctl` en subprocess borné (200 lignes, 5 s), tué quand la zone de logs se ferme ;
   podman via son socket API.
-- Fenêtres bornées par conception : avertissements du journal sur 5 min, événements Docker sur
-  60 s (20 max). Un crash vu il y a plus longtemps ne s'affiche pas.
+- Fenêtres bornées par conception : événements Docker sur 60 s (20 max). Un crash vu il y a plus
+  longtemps ne s'affiche pas.
 - cgroup v1 : RAM/CPU du seul processus principal (repli `/proc`), pas la somme de la cgroup.
 - Pas de Kubernetes, pas de GPU, pas de souris, pas d'historique persistant : voir « Hors scope ».
 
