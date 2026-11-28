@@ -1,4 +1,5 @@
-//! Graphe braille de la série : U+2800, 2 échantillons et 4 niveaux par cellule.
+//! Graphe en aire braille, le modèle de btop : un échantillon par colonne, rempli du bas
+//! jusqu'au niveau, couleur du dégradé par colonne.
 //!
 //! Pas de crate de sparkline : une grille de bits et le dégradé du thème.
 
@@ -15,13 +16,8 @@ const DOTS: [[u16; 4]; 2] = [
 ];
 
 /// `width` cellules par `height` lignes de texte : la série tient exactement dans le panneau.
-/// Une cellule porte deux échantillons ; sa couleur vient du maximum de sa colonne.
-pub fn sparkline(
-    points: &[f64],
-    width: usize,
-    height: usize,
-    t: &Theme,
-) -> Vec<(String, Vec<Color>)> {
+/// Une cellule porte deux échantillons ; sa couleur suit la hauteur de sa colonne.
+pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(String, Vec<Color>)> {
     let levels = height * 4;
     if width == 0 || levels == 0 || points.is_empty() {
         return Vec::new();
@@ -34,19 +30,19 @@ pub fn sparkline(
     for (x, &p) in points[start..].iter().enumerate() {
         let level = ((p / max * levels as f64).floor() as usize).min(levels - 1);
         colmax[x] = colmax[x].max(p);
-        grid[(levels - 1 - level) / 4][x / 2] |= DOTS[x % 2][level % 4];
+        // L'aire est remplie : tous les points sous le niveau sont allumés, comme dans btop.
+        for l in 0..=level {
+            grid[(levels - 1 - l) / 4][x / 2] |= DOTS[x % 2][l % 4];
+        }
     }
-    let max_col = colmax.iter().fold(0.0f64, |a, &b| a.max(b));
     (0..height)
         .map(|row| {
             let mut s = String::new();
             let mut colors = Vec::with_capacity(width);
             for (c, &bits) in grid[row].iter().enumerate() {
-                let idx = c * 2;
-                let v = colmax[idx].max(colmax[idx + 1]);
-                let ratio = if max_col > 0.0 { v / max_col } else { 0.0 };
+                let v = colmax[c * 2].max(colmax[c * 2 + 1]);
                 s.push(char::from_u32(0x2800 + bits as u32).unwrap_or(' '));
-                colors.push(theme::ramp(t, ratio));
+                colors.push(theme::ramp(t, v / max));
             }
             (s, colors)
         })
@@ -63,25 +59,45 @@ mod tests {
     }
 
     #[test]
-    fn un_niveau_bas_allume_les_points_du_bas_et_un_niveau_haut_ceux_du_haut() {
-        let bas = sparkline(&[0.0, 0.0], 1, 1, &t())[0].0.clone();
-        let haut = sparkline(&[1.0, 1.0], 1, 1, &t())[0].0.clone();
+    fn une_colonne_pleine_allume_les_quatre_points_et_une_colonne_basse_le_point_du_bas() {
+        let haut = bars(&[1.0, 1.0], 1, 1, &t())[0].0.clone();
+        let bas = bars(&[0.0, 0.0], 1, 1, &t())[0].0.clone();
+        assert_eq!(haut.chars().next().unwrap() as u32, 0x2800 + 0xFF);
         assert_eq!(bas.chars().next().unwrap() as u32, 0x2800 + 0xC0);
-        assert_eq!(haut.chars().next().unwrap() as u32, 0x2800 + 0x03);
     }
 
     #[test]
-    fn un_point_montant_monte_dans_la_cellule() {
-        let bas = sparkline(&[0.0], 1, 1, &t())[0].0.clone();
-        let haut = sparkline(&[1.0], 1, 1, &t())[0].0.clone();
-        // Le point bas touche la ligne du bas de la cellule, le point haut la ligne du haut.
-        assert_eq!(bas.chars().next().unwrap() as u32 & 0x03, 0);
-        assert_eq!(haut.chars().next().unwrap() as u32 & 0xC0, 0);
+    fn le_remplissage_monte_de_la_ligne_du_bas_vers_celle_du_haut() {
+        // Deux colonnes sur deux lignes : mi-charge à gauche, pleine à droite.
+        let rows = bars(&[0.5, 0.5, 1.0, 1.0], 2, 2, &t());
+        assert_eq!(
+            rows[1].0, "\u{28ff}\u{28ff}",
+            "ligne du bas : {}",
+            rows[1].0
+        );
+        assert_eq!(
+            rows[0].0, "\u{28c0}\u{28ff}",
+            "ligne du haut : {}",
+            rows[0].0
+        );
     }
 
     #[test]
-    fn le_graphe_tient_dans_le_panneau_et_se_degrade_sur_la_largeur() {
-        let rows = sparkline(&[1.0, 2.0, 3.0, 4.0], 2, 1, &t());
+    fn la_couleur_d_une_colonne_vient_de_sa_hauteur() {
+        let rows = bars(&[0.0, 0.0, 90.0, 90.0], 2, 1, &t());
+        let t0 = theme::ramp(&t(), 0.0);
+        let t1 = theme::ramp(&t(), 1.0);
+        assert_eq!(rows[0].1[0], t0, "colonne basse : teinte du bas du dégradé");
+        assert_eq!(
+            rows[0].1[1], t1,
+            "colonne pleine : teinte du haut du dégradé"
+        );
+        assert_ne!(t0, t1);
+    }
+
+    #[test]
+    fn le_graphe_tient_dans_le_panneau() {
+        let rows = bars(&[1.0, 2.0, 3.0, 4.0], 2, 1, &t());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0.chars().count(), 2);
         assert_eq!(rows[0].1.len(), 2);
@@ -89,7 +105,7 @@ mod tests {
 
     #[test]
     fn une_serie_vide_ne_dessine_rien() {
-        assert!(sparkline(&[], 4, 1, &t()).is_empty());
-        assert!(sparkline(&[1.0], 0, 1, &t()).is_empty());
+        assert!(bars(&[], 4, 1, &t()).is_empty());
+        assert!(bars(&[1.0], 0, 1, &t()).is_empty());
     }
 }

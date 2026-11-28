@@ -388,9 +388,9 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
     let width = (inner.width as usize).saturating_sub(5);
     frame.render_widget(
         Paragraph::new(vec![
-            spark_row("cpu", &points(0), width, t),
-            spark_row("net", &points(2), width, t),
-            spark_row("io", &points(3), width, t),
+            bar_row("cpu", &points(0), width, t),
+            bar_row("net", &points(2), width, t),
+            bar_row("io", &points(3), width, t),
         ]),
         graphs,
     );
@@ -440,9 +440,9 @@ fn trim_line(line: &str, width: u16) -> String {
     cut
 }
 
-/// Ligne de sparkline avec son étiquette : le graphe de la sélection et les cartes partagent ça.
-fn spark_row(label: &str, points: &[f64], width: usize, t: &Theme) -> Line<'static> {
-    match graph::sparkline(points, width, 1, t).into_iter().next() {
+/// Ligne de graphe en aire braille avec son étiquette : cpu, net, io dans la carte.
+fn bar_row(label: &str, points: &[f64], width: usize, t: &Theme) -> Line<'static> {
+    match graph::bars(points, width, 1, t).into_iter().next() {
         Some((text, colors)) => Line::from(
             std::iter::once(Span::styled(
                 format!("{label:5}"),

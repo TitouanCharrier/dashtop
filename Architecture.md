@@ -118,9 +118,11 @@ tokio::main
 └ logs : la carte sélectionnée, `Entrée` (journalctl / container_logs, un seul subprocess)
 ```
 
-- **Les seuls graphes de l'écran sont dans les cartes** : sparkline braille U+2800, un échantillon par
-  demi-colonne, dégradé du thème par colonne. Le panneau « cœurs » (barres par cœur) et le panneau
-  « graphe » de la sélection sont retirés : le header donne le CPU total et le nombre de cœurs.
+- **Les seuls graphes de l'écran sont dans les cartes** : aire braille U+2800 **remplie du bas jusqu'au
+  niveau** (le modèle de btop, ni blocs ni ligne de points), un échantillon par demi-colonne, et une
+  couleur du dégradé par colonne, prise de la hauteur de la colonne. Le panneau « cœurs » (barres par
+  cœur) et le panneau « graphe » de la sélection sont retirés : le header donne le CPU total et le
+  nombre de cœurs.
 
 - Clés : `q` quitter, `j/k` ou flèches, `g/G`, `/` recherche-épinglage, `d` désépingle tout, `Enter`
   agrandit les logs de la carte (épingle dans la recherche), `s` tri (ordre de la recherche), `t` thème

@@ -118,6 +118,8 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
       maintenant 7/5/3/1 à gauche et 8/6/4/2 à droite, du bas vers le haut, et le niveau maximal
       n'est plus ramené au point du bas
 - [x] Header : le CPU et la RAM du processus dashtop (lu dans `/proc/self`) + jauge de RAM
+- [x] Graphes des cartes en **aire braille remplie** (le modèle de btop : tous les points du bas jusqu'au
+      niveau), dégradé du thème pris de la hauteur de chaque colonne
 - [x] Critère : le header tient en 6 lignes et ses stats tiennent en 80 colonnes
 
 ## Différé (v2+)
