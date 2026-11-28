@@ -1,0 +1,12 @@
+theme = "stylix"
+
+[themes.stylix]
+accent = ""
+bad = ""
+base = "nord"
+bg = ""
+good = ""
+ink = ""
+muted = ""
+selected = ""
+warn = ""

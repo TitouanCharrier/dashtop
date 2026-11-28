@@ -1,0 +1,41 @@
+{
+  "Id": "9f1c2b3a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80",
+  "Name": "/grafana",
+  "Image": "sha256:6b1c0d2e3f4a",
+  "Created": "2026-11-24T12:00:00Z",
+  "Path": "/run.sh",
+  "Args": [],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 30210,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-28T07:00:00.001Z",
+    "FinishedAt": "0001-01-01T00:00:00Z"
+  },
+  "RestartCount": 2,
+  "HostConfig": {
+    "RestartPolicy": { "Name": "on-failure", "MaximumCount": 5 },
+    "Memory": 0,
+    "NetworkMode": "bridge"
+  },
+  "Config": {
+    "Hostname": "grafana",
+    "Image": "grafana/grafana:11.2.0",
+    "Labels": {
+      "team": "infra",
+      "io.podman.systemd_id": "grafana.service"
+    }
+  },
+  "Mounts": [],
+  "GraphDriver": { "Name": "overlay2", "Data": null },
+  "HostsPath": "/var/lib/docker/containers/9f1c/hosts",
+  "LogPath": "/var/lib/docker/containers/9f1c/9f1c-json.log",
+  "Node": null,
+  "Platform": "linux"
+}

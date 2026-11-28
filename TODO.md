@@ -1,0 +1,87 @@
+# Todolist — dashtop
+
+Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans l'ordre.
+
+## 0. Poser les bases
+- [x] `Cargo.toml` (edition 2021, deps de la section « Dépendances ») + `src/main.rs` qui rend un frame vide
+- [x] Boucle ratatui + `tokio::main` + channel `mpsc` snapshot → UI
+- [x] Hook de panic : journal fichier + `disable_raw_mode` + restauration du terminal
+- [x] `SIGINT`/`SIGTERM` propres, gestion `Resize`
+- [x] Ajuster `flake.nix` : `+cargo-nextest +cargo-watch +just +cargo-machete`, `-alsa-lib -libnl -virglrenderer`
+- [x] `justfile` : `check` = fmt + clippy `-D warnings` + nextest
+
+> Écart assumé : le code vit dans `src/lib.rs` (pub) + `src/main.rs` (binaire mince), pour que
+> `tests/render.rs` teste le vrai rendu. `futures` est ajouté aux deps (exigé par
+> `crossterm::event::EventStream`, qui implémente `futures::Stream`).
+>
+
+## 1. Modèle & config
+- [x] `Entity`, `Kind`, `Status`, `ExitInfo`, `SourceStatus`, `trait Source` (`src/source/mod.rs`)
+- [x] `Snapshot` + anneau de séries dans `App`
+- [x] `config.rs` : `config.toml` XDG, fusion CLI > config > défauts
+- [x] Tests : config par défaut quand le fichier est absent / cassé
+
+## 2. cgroup v2 (RAM + CPU)
+- [x] `cgroup.rs` : détection v2 (`cgroup.controllers`), walker, `memory.current` / `cpu.stat` / `pids.current`
+- [x] Mapping unité systemd ↔ chemin cgroup, et container ↔ chemin cgroup
+- [x] Calcul du delta CPU depuis l'échantillon N-1 (dans `collector.rs`)
+- [x] Repli cgroup v1 : VmRSS + `/proc/<pid>/stat`, source en `Degraded`
+- [x] Tests fixtures : arbre cgroup simulé, test de delta (2 échantillons → valeur attendue)
+
+## 3. Source systemd
+- [x] Connexion D-Bus via `zbus` (lazy, avec timeout, indisponible = `Unavailable`)
+- [x] Properties : `ActiveState`, `SubState`, `Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp`
+- [x] Filtrage : unités service pertinentes (masque les `*.timer`/`*.mount` non demandés)
+- [x] Test : parsing properties → `Entity` (fixture)
+
+## 4. Source Docker / Podman
+- [x] `bollard` sur socket UDS configurable, `containers/json` + `inspect`
+- [x] CPU/RAM via `stats` (`stream=false`) si cgroup indisponible, avec delta
+- [x] `State.ExitCode` / `OOMKilled` / `StartedAt` / `FinishedAt` → `ExitInfo`
+- [x] Socket Podman dans la config + un test de connexion sur les deux
+- [x] Test : JSON `containers/json` et `inspect` figés → `Entity`
+
+## 5. v0 — liste lisible
+- [x] Header hôte : load, CPU total + par cœur, RAM, swap, disque, uptime, état des sources
+- [x] Liste : nom | statut | CPU% | RAM | uptime | redémarrages, tri `s`, limite `limit`
+- [x] Clés : `q j k g G / Enter Tab s r t ?`
+- [x] Thème via `palette` + `theme.rs`, `--theme` > config
+- [x] Matrice de dégradation affichée à l'écran (les 6 lignes du tableau)
+- [x] Critère : démarre et rend sur une machine **sans** Docker **et sans** systemd
+
+## 6. v1 — incidents & logs
+- [x] `logs.rs` : `journalctl -u X -n 200 -o json` subprocess borné + timeout, tué à la sortie du panneau
+- [x] Logs container : `container_logs` avec `tail`/`since`/`timestamps`
+- [x] Onglet Incidents : exit code, OOM, restarts, flux `events` Docker (borné)
+- [x] Poll `journalctl --since "5 min ago" -p warning` pour les unités suivies
+- [x] Critère : ouverture d'un log ne dégrade pas le framerate
+- [x] Tests `insta` : un snapshot par onglet (vide / plein / dégradé)
+
+## 7. v1.5 — look btop
+- [x] Graphe braille (U+2800) de la série CPU/RAM de la sélection
+- [x] Thèmes = les 9 palettes de bashtop + catppuccin-mocha, `[themes.<nom>]` dans la config, cycle `t`
+- [x] Dégradé par la teinte (chemin court du cercle chromatique) : l'interpolation RGB donne un beige ;
+      3 paliers ANSI sur un terminal sans truecolor
+- [x] Barres CPU par cœur
+- [x] Sélecteur de thème en direct (`t`)
+- [x] Icônes Nerd Font optionnelles + repli ASCII
+- [x] Critère : rendu stable en 80×24 et 200×50
+
+## 8. v2 — distribution
+- [x] `flake.nix` : `packages.dashtop` via `crane`
+- [ ] Build musl statique x86_64 + aarch64 (cross-compilation nixpkgs + `crt-static`, pas de
+      `cargo-zigbuild` à installer) en CI
+- [ ] CI : fmt + clippy `-D warnings` + nextest + snapshot
+- [x] `--json` (export pour scripter)
+- [x] Module NixOS (service + user/group)
+- [x] Thème `stylix` : le module NixOS écrit `/etc/dashtop/config.toml` depuis `config.lib.stylix.colors`
+      (fond, texte, accent, sélection, vert/jaune/rouge), config système lue en repli de `$XDG_CONFIG_HOME`,
+      fichier produit vérifié en CI (`checks.stylix` = `cmp` des fixtures de la config)
+- [x] README : install, groupes `docker` / `wheel`/`systemd-journal`, limites connues
+- [ ] Critère : binaire musl exécutable sur une Debian/Alpine vierge
+
+## Différé (v2+)
+- [ ] GPU via `nvml-wrapper` (exige `libnvidia-ml` sur l'hôte)
+- [ ] Net/disque par entité
+- [ ] Support souris
+- [ ] Actions restart/stop — flag + confirmation, seulement si besoin réel

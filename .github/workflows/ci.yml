@@ -1,0 +1,50 @@
+name: check & distribute
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # fmt + clippy `-D warnings` + nextest (dont les snapshots insta).
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v30
+      - run: nix develop -c just check
+
+  # Binaire musl statique : le critère de v2, posable sur une Debian/Alpine vierge.
+  musl:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runs-on: ubuntu-24.04
+            attr: packages.x86_64-linux.dashtop-musl
+          - target: aarch64-unknown-linux-musl
+            runs-on: ubuntu-24.04-arm
+            attr: packages.aarch64-linux.dashtop-musl
+    runs-on: ${{ matrix.runs-on }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v30
+      - run: nix build .#${{ matrix.attr }}
+      # Binaire **statique** : pas d'interpréteur, pas de DT_NEEDED (statique par musl + crt-static).
+      - run: file result/bin/dashtop
+      - run: "! readelf -l result/bin/dashtop | grep -q INTERP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashtop-${{ matrix.target }}
+          path: result/bin/dashtop
+
+  # Le module NixOS écrit `/etc/dashtop/config.toml` depuis la palette Stylix : le fichier produit
+  # doit rester celui que les tests de la config lisent (`tests/fixtures/stylix.toml`).
+  stylix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v30
+      # `cmp` de la config produite contre les fixtures lues par les tests, + « Stylix désactivé :
+      # rien écrit » ; tout est dans la dérivation de check.
+      - run: nix build .#checks.x86_64-linux.stylix

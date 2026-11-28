@@ -1,0 +1,44 @@
+[
+  {
+    "Type": "container",
+    "Action": "die",
+    "Actor": {
+      "ID": "4f2a1c9d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f",
+      "Attributes": {
+        "name": "api-legacy",
+        "exitCode": "1",
+        "image": "api:latest"
+      }
+    },
+    "scope": "local",
+    "time": 1764300000,
+    "timeNano": 1764300000123456789
+  },
+  {
+    "Type": "container",
+    "Action": "oom",
+    "Actor": {
+      "ID": "0a1b2c3d4e5f",
+      "Attributes": {
+        "name": "cache-chaud",
+        "exitCode": "137"
+      }
+    },
+    "scope": "local",
+    "time": 1764300060,
+    "timeNano": 1764300060987654321
+  },
+  {
+    "Type": "container",
+    "Action": "start",
+    "Actor": {
+      "ID": "0a1b2c3d4e5f",
+      "Attributes": {
+        "name": "cache-chaud"
+      }
+    },
+    "scope": "local",
+    "time": 1764300070,
+    "timeNano": 1764300070000000000
+  }
+]

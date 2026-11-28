@@ -1,0 +1,35 @@
+{
+  "nginx.service": {
+    "ActiveState": "active",
+    "SubState": "running",
+    "Result": "success",
+    "LoadState": "loaded",
+    "Description": "A high performance Web server",
+    "NRestarts": 3,
+    "ExecMainStatus": 0,
+    "MainPID": 1432,
+    "ActiveEnterTimestamp": 1764338400000000
+  },
+  "backup.service": {
+    "ActiveState": "failed",
+    "SubState": "failed",
+    "Result": "exit-code",
+    "LoadState": "loaded",
+    "Description": "Nightly backup",
+    "NRestarts": 0,
+    "ExecMainStatus": 1,
+    "MainPID": 0,
+    "ActiveEnterTimestamp": 0
+  },
+  "rescue.service": {
+    "ActiveState": "inactive",
+    "SubState": "dead",
+    "Result": "success",
+    "LoadState": "loaded",
+    "Description": "",
+    "NRestarts": 0,
+    "ExecMainStatus": 0,
+    "MainPID": 0,
+    "ActiveEnterTimestamp": 0
+  }
+}

@@ -1,0 +1,13 @@
+Name:	my (app) daemon
+Umask:	0022
+State:	S (sleeping)
+Tgid:	42
+Ngid:	0
+Pid:	42
+PPid:	1
+VmPeak:	   10000 kB
+VmSize:	    9000 kB
+VmRSS:	    1234 kB
+RssAnon:             900 kB
+VmData:	    4000 kB
+Threads:	4

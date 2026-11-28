@@ -1,0 +1,39 @@
+[
+  {
+    "Id": "9f1c2b3a4d5e",
+    "Names": ["/grafana"],
+    "Image": "grafana/grafana:11.2.0",
+    "ImageID": "sha256:6b1c0d2e3f4a",
+    "Command": "/run.sh",
+    "Created": 1764000000,
+    "Ports": [
+      { "IP": "0.0.0.0", "PrivatePort": 3000, "PublicPort": 3000, "Type": "tcp" }
+    ],
+    "Labels": {
+      "team": "infra",
+      "io.podman.systemd_id": "grafana.service"
+    },
+    "State": "running",
+    "Status": "Up 3 hours",
+    "HostConfig": { "NetworkMode": "bridge" },
+    "NetworkSettings": { "Networks": { "bridge": {} } },
+    "SizeRw": 1024,
+    "SizeRootFs": 409600,
+    "Mounts": []
+  },
+  {
+    "Id": "77aa0bb1cc22",
+    "Names": ["/worker"],
+    "Image": "python:3.12",
+    "ImageID": "sha256:1122334455",
+    "Command": "python task.py",
+    "Created": 1763000000,
+    "Ports": [],
+    "Labels": {},
+    "State": "exited",
+    "Status": "Exited (137) 2 hours ago",
+    "HostConfig": { "NetworkMode": "bridge" },
+    "NetworkSettings": { "Networks": {} },
+    "Mounts": []
+  }
+]

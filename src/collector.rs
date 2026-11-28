@@ -1,0 +1,447 @@
+//! Collecte : une tâche tokio échantillonne les sources et envoie des snapshots à l'UI.
+//! L'UI ne collecte jamais rien (Architecture.md).
+//!
+//! Le % CPU est calculé ici, jamais dans l'UI : les compteurs de temps CPU sont cumulatifs,
+//! un pourcentage a besoin de l'échantillon N-1.
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use tokio::sync::mpsc;
+
+use crate::host;
+use crate::logs;
+use crate::source::{sort_entities, Entity, Kind, Sample, Snapshot, SortKey, Source, SourceStatus};
+
+const SOURCE_TIMEOUT: Duration = Duration::from_millis(900);
+/// Cadence du poll `journalctl --since "5 min ago" -p warning` : 5 s suffisent pour un incident
+/// récent, et un subprocess par tick (1 s) est du travail pour rien.
+const WARNINGS_EVERY: Duration = Duration::from_secs(5);
+
+pub struct CpuRates {
+    prev: HashMap<String, (u64, Instant)>,
+    n_cpu: f64,
+}
+
+impl CpuRates {
+    pub fn new(n_cpu: usize) -> Self {
+        Self {
+            prev: HashMap::new(),
+            n_cpu: n_cpu.max(1) as f64,
+        }
+    }
+
+    /// `None` au premier échantillon : il n'y a pas encore de delta à mesurer.
+    /// Échelle par cœur, comme `docker stats` et btop : 100.0 = un cœur saturé, plafond 100 * n_cpu.
+    pub fn percent(&mut self, unit: &str, usage_usec: u64, now: Instant) -> Option<f64> {
+        let (prev_usage, prev_time) = self.prev.insert(unit.into(), (usage_usec, now))?;
+        let wall_usec = now.duration_since(prev_time).as_micros() as f64;
+        if wall_usec <= 0.0 {
+            return Some(0.0);
+        }
+        let cpu_usec = usage_usec.saturating_sub(prev_usage) as f64;
+        Some((cpu_usec / wall_usec * 100.0).min(100.0 * self.n_cpu))
+    }
+}
+
+/// Applique le delta aux entités qui exposent un compteur cumulatif. Les autres (stats Docker)
+/// arrivent déjà avec un pourcentage.
+pub fn apply_cpu_delta(entities: &mut [Entity], rates: &mut CpuRates, now: Instant) {
+    for e in entities.iter_mut() {
+        if e.cpu_usage_usec > 0 {
+            e.cpu_pct = rates.percent(&e.unit, e.cpu_usage_usec, now).unwrap_or(0.0);
+        }
+    }
+    // Les containers effacés ne doivent pas laisser leur compteur dans la table.
+    let seen: HashSet<&str> = entities.iter().map(|e| e.unit.as_str()).collect();
+    rates.prev.retain(|unit, _| seen.contains(unit.as_str()));
+}
+
+pub async fn run(
+    sources: Vec<Box<dyn Source>>,
+    interval: Duration,
+    sort: SortKey,
+    limit: usize,
+    tx: mpsc::Sender<Snapshot>,
+    mut tick: mpsc::Receiver<()>,
+) {
+    let n_cpu = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let mut rates = CpuRates::new(n_cpu);
+    let (mut system, hostname) = host::init();
+    let mut warnings: Vec<(String, String)> = Vec::new();
+    let mut last_units: Vec<String> = Vec::new();
+    let mut next_poll = Instant::now();
+
+    loop {
+        // Un tick à la demande (`r` dans l'UI) éveille le collecteur avant l'interval.
+        tokio::select! {
+            _ = tokio::time::sleep(interval) => {}
+            _ = tick.recv() => {
+                while tick.try_recv().is_ok() {}
+            }
+        }
+        // `shortcut: la collecte d'une source est séquentielle (inspect + stats par container)
+        // ; ~300 containers déborderont le timeout, à paralleliser si ce parc existe`.
+        // Échantillonnage concourant : une source lente ne bloque pas les autres, et le poll du
+        // journal se fait en parallèle (il n'ajoute pas son temps au tick).
+        let (sampled, fresh) = tokio::join!(
+            async {
+                futures::future::join_all(sources.iter().map(|s| async move {
+                    match tokio::time::timeout(SOURCE_TIMEOUT, s.sample()).await {
+                        Ok(entities) => (None, entities),
+                        Err(_) => {
+                            tracing::warn!(name = s.name(), "source au-delà du timeout");
+                            (
+                                Some(SourceStatus::Degraded(format!(
+                                    "timeout > {} ms",
+                                    SOURCE_TIMEOUT.as_millis()
+                                ))),
+                                Vec::new(),
+                            )
+                        }
+                    }
+                }))
+                .await
+            },
+            async {
+                if Instant::now() < next_poll {
+                    return Vec::new();
+                }
+                next_poll = Instant::now() + WARNINGS_EVERY;
+                logs::warnings(&last_units).await
+            }
+        );
+
+        let mut entities = Vec::new();
+        let mut statuses = Vec::new();
+        for (i, (timeout, mut part)) in sampled.into_iter().enumerate() {
+            // Le statut est lu après l'échantillon : c'est là qu'une source se déclare dégradée.
+            let status = timeout.unwrap_or_else(|| sources[i].status());
+            statuses.push((sources[i].name(), status));
+            entities.append(&mut part);
+        }
+
+        apply_cpu_delta(&mut entities, &mut rates, Instant::now());
+        sort_entities(&mut entities, sort);
+        // `shortcut: limit borne la liste triée de toutes sources confondues ; un parc très
+        // dominé par les containers peut laisser l'onglet Services court, à trier par onglet si ça gêne`.
+        entities.truncate(limit);
+
+        if !fresh.is_empty() {
+            warnings = fresh;
+        }
+        // Les unités suivies = les services affichés, pour le prochain poll du journal.
+        last_units = entities
+            .iter()
+            .filter(|e| e.kind == Kind::Service)
+            .map(|e| e.unit.clone())
+            .collect();
+
+        let snapshot = Snapshot {
+            taken: Instant::now(),
+            host: host::sample(&mut system, &hostname),
+            entities,
+            sources: statuses,
+            warnings: warnings.clone(),
+        };
+        if tx.send(snapshot).await.is_err() {
+            tracing::info!("canal de l'UI fermé, collecteur arrêté");
+            return;
+        }
+        tokio::time::sleep(interval).await;
+    }
+}
+
+/// Source en attente des étapes suivantes : rend une liste vide avec la raison à l'écran.
+pub struct NoopSource {
+    pub name: &'static str,
+    pub reason: &'static str,
+}
+
+impl Source for NoopSource {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn status(&self) -> SourceStatus {
+        SourceStatus::Unavailable(self.reason.into())
+    }
+
+    fn sample(&self) -> Sample<'_> {
+        Box::pin(async move { Vec::new() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::{Kind, Status};
+    use std::sync::Mutex;
+
+    fn entity(unit: &str, usage_usec: u64) -> Entity {
+        Entity {
+            kind: Kind::Service,
+            name: unit.into(),
+            unit: unit.into(),
+            status: Status::Running,
+            cpu_pct: 0.0,
+            cpu_usage_usec: usage_usec,
+            mem_bytes: 1024,
+            uptime: None,
+            restarts: 0,
+            exit: None,
+            pids: 1,
+            labels: vec![],
+            source: "test",
+        }
+    }
+
+    #[test]
+    fn delta_cpu_entre_deux_echantillons() {
+        let mut rates = CpuRates::new(1);
+        let t0 = Instant::now();
+        // Premier échantillon : aucun delta possible.
+        assert_eq!(rates.percent("nginx.service", 1_000_000, t0), None);
+        // 0.5 s de temps CPU sur 1 s de temps mural = un demi-cœur = 50 %.
+        assert_eq!(
+            rates.percent("nginx.service", 1_500_000, t0 + Duration::from_secs(1)),
+            Some(50.0)
+        );
+        // 1 s de temps CPU sur 1 s murale = un cœur saturé = 100 %, quel que soit n_cpu.
+        let mut two = CpuRates::new(2);
+        assert_eq!(two.percent("a", 0, t0), None);
+        assert_eq!(
+            two.percent("a", 1_000_000, t0 + Duration::from_secs(1)),
+            Some(100.0)
+        );
+    }
+
+    #[test]
+    fn compteur_reparti_ne_depasse_pas_la_machine() {
+        let mut rates = CpuRates::new(1);
+        let t0 = Instant::now();
+        rates.percent("a", 1_000_000, t0);
+        // 3 s de CPU sur 1 s murale : plafonné à 100 %.
+        assert_eq!(
+            rates.percent("a", 4_000_000, t0 + Duration::from_secs(1)),
+            Some(100.0)
+        );
+    }
+
+    #[test]
+    fn entite_sans_compteur_garde_son_pourcentage() {
+        // Stats Docker : pourcentage déjà calculé par la source.
+        let mut docker = entity("abc", 0);
+        docker.cpu_pct = 42.0;
+        let mut rates = CpuRates::new(1);
+        apply_cpu_delta(&mut [docker.clone()], &mut rates, Instant::now());
+        assert_eq!(docker.cpu_pct, 42.0);
+    }
+
+    #[test]
+    fn compteur_dune_entite_disparue_est_supprime() {
+        let mut rates = CpuRates::new(2);
+        let t0 = Instant::now();
+        apply_cpu_delta(&mut [entity("gone.service", 1_000_000)], &mut rates, t0);
+        assert_eq!(rates.prev.len(), 1);
+        apply_cpu_delta(
+            &mut [entity("kept.service", 2_000_000)],
+            &mut rates,
+            t0 + Duration::from_secs(1),
+        );
+        assert_eq!(
+            rates.prev.len(),
+            1,
+            "un container effacé ne laisse pas son compteur"
+        );
+        assert!(rates.prev.contains_key("kept.service"));
+    }
+
+    /// Compteurs falsifiés : la valeur attendue du delta est déterministe. Le compteur
+    /// remonte à la fin de la liste : le collecteur échantillonne plus de fois que de valeurs.
+    struct Counters {
+        next: Mutex<Vec<u64>>,
+    }
+
+    impl Source for Counters {
+        fn name(&self) -> &'static str {
+            "counters"
+        }
+
+        fn status(&self) -> SourceStatus {
+            SourceStatus::Ready
+        }
+
+        fn sample(&self) -> Sample<'_> {
+            Box::pin(async move {
+                let mut v = self.next.lock().unwrap();
+                if v.len() > 1 {
+                    v.rotate_left(1);
+                }
+                vec![entity("fake.service", v[0])]
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_applique_le_delta_et_limite_la_liste() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let (_, tick_rx) = mpsc::channel(1);
+        let sources: Vec<Box<dyn Source>> = vec![
+            Box::new(Counters {
+                next: Mutex::new(vec![1_000_000, 3_000_000, 5_000_000]),
+            }),
+            Box::new(NoopSource {
+                name: "docker",
+                reason: "socket absent",
+            }),
+        ];
+        let handle = tokio::spawn(run(
+            sources,
+            Duration::from_millis(20),
+            SortKey::Cpu,
+            40,
+            tx,
+            tick_rx,
+        ));
+
+        let first = rx.recv().await.expect("un snapshot");
+        assert_eq!(
+            first.entities[0].cpu_pct, 0.0,
+            "premier échantillon : pas de delta"
+        );
+        assert_eq!(first.sources.len(), 2);
+        assert_eq!(
+            first.sources[1].1,
+            SourceStatus::Unavailable("socket absent".into())
+        );
+
+        let second = rx.recv().await.expect("un second snapshot");
+        assert!(
+            second.entities[0].cpu_pct > 0.0,
+            "le delta doit apparaître au second échantillon : {:?}",
+            second.entities[0].cpu_pct
+        );
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn source_lente_est_coupee_par_le_timeout() {
+        struct Slow;
+        impl Source for Slow {
+            fn name(&self) -> &'static str {
+                "slow"
+            }
+            fn status(&self) -> SourceStatus {
+                SourceStatus::Ready
+            }
+            fn sample(&self) -> Sample<'_> {
+                Box::pin(async move {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    vec![]
+                })
+            }
+        }
+        let (tx, mut rx) = mpsc::channel(1);
+        let (_, tick_rx) = mpsc::channel(1);
+        let handle = tokio::spawn(run(
+            vec![Box::new(Slow) as Box<dyn Source>],
+            Duration::from_millis(20),
+            SortKey::Cpu,
+            40,
+            tx,
+            tick_rx,
+        ));
+        let snap = rx.recv().await.expect("un snapshot");
+        assert!(snap.entities.is_empty());
+        assert!(matches!(snap.sources[0].1, SourceStatus::Degraded(_)));
+        handle.abort();
+    }
+
+    /// Le `limit` de la config borne la liste avant rendu : un gros parc ne dessine pas tout.
+    struct Many(usize);
+
+    impl Source for Many {
+        fn name(&self) -> &'static str {
+            "many"
+        }
+        fn status(&self) -> SourceStatus {
+            SourceStatus::Ready
+        }
+        fn sample(&self) -> Sample<'_> {
+            Box::pin(async move {
+                (0..self.0)
+                    .map(|i| {
+                        let mut e = entity(&format!("s{i}.service"), 0);
+                        e.cpu_pct = i as f64;
+                        e
+                    })
+                    .collect()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn la_limite_tronque_apres_le_tri() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let (_, tick_rx) = mpsc::channel(1);
+        let handle = tokio::spawn(run(
+            vec![Box::new(Many(50)) as Box<dyn Source>],
+            Duration::from_millis(20),
+            SortKey::Cpu,
+            7,
+            tx,
+            tick_rx,
+        ));
+        let snap = rx.recv().await.expect("un snapshot");
+        assert_eq!(snap.entities.len(), 7);
+        assert_eq!(
+            snap.entities[0].name, "s49.service",
+            "tri par CPU, le haut du parc"
+        );
+        handle.abort();
+    }
+
+    /// `r` dans l'UI réveille le collecteur : le snapshot arrive bien avant l'interval.
+    #[tokio::test]
+    async fn le_tick_demande_un_snapshot_immediat() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let (tick_tx, tick_rx) = mpsc::channel(4);
+        let handle = tokio::spawn(run(
+            vec![Box::new(Many(1)) as Box<dyn Source>],
+            Duration::from_secs(30),
+            SortKey::Cpu,
+            40,
+            tx,
+            tick_rx,
+        ));
+        tick_tx.send(()).await.unwrap();
+        let snap = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("le tick doit éveiller le collecteur")
+            .expect("un snapshot");
+        assert_eq!(snap.entities.len(), 1);
+        handle.abort();
+    }
+
+    /// Le header a besoin des stats de l'hôte à chaque tour.
+    #[tokio::test]
+    async fn le_snapshot_transport_les_stats_hote() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let (_, tick_rx) = mpsc::channel(1);
+        let handle = tokio::spawn(run(
+            vec![Box::new(Many(1)) as Box<dyn Source>],
+            Duration::from_millis(20),
+            SortKey::Cpu,
+            40,
+            tx,
+            tick_rx,
+        ));
+        let snap = rx.recv().await.expect("un snapshot");
+        assert!(!snap.host.cores.is_empty(), "{:?}", snap.host);
+        assert!(snap.host.mem.total > 0, "{:?}", snap.host);
+        handle.abort();
+    }
+}

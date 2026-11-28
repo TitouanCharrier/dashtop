@@ -1,0 +1,23 @@
+{
+  "Id": "77aa0bb1cc22dd33ee44ff5500112233445566778899aabbccddeeff00112233",
+  "Name": "/worker",
+  "Image": "sha256:1122334455",
+  "Created": "2026-11-13T09:00:00Z",
+  "State": {
+    "Status": "exited",
+    "Running": false,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": true,
+    "Dead": false,
+    "Pid": 0,
+    "ExitCode": 137,
+    "Error": "",
+    "StartedAt": "2026-11-28T08:00:00.001Z",
+    "FinishedAt": "2026-11-28T09:41:02.113Z"
+  },
+  "RestartCount": 0,
+  "HostConfig": { "RestartPolicy": { "Name": "no", "MaximumCount": 0 } },
+  "Config": { "Hostname": "worker", "Image": "python:3.12", "Labels": {} },
+  "Mounts": []
+}

@@ -1,0 +1,258 @@
+# dashtop — architecture
+
+Dashboard TUI (Rust / ratatui) donnant une vue globale de l'état des **services systemd** et des
+**containers Docker/Podman** d'un serveur : RAM, CPU, uptime, redémarrages, logs de crash.
+Look de type btop/bashtop, thèmes chargeables, **lecture seule**.
+
+## Principes (non négociables)
+
+1. **Zéro dépendance à une lib C au runtime.** Le binaire doit tourner sur un Linux inconnu après un
+   `scp`. Donc : que du Rust pur (`zbus`, `bollard`, `sysinfo`, lecture de fichiers), `journalctl`
+   appelé en subprocess et jamais lié.
+2. **Une seule structure de données** pour toute l'UI. Les sources la remplissent, l'UI ne connaît
+   rien d'autre.
+3. **La dégradation est le design central** : l'absence de systemd, de Docker, de privilèges ou de
+   cgroup v2 est un état normal, affiché à l'écran, jamais un panic.
+4. **Lecture seule.** Aucune écriture vers systemd ou Docker. Si un jour il y a des actions, elles
+   sont derrière un flag explicite + confirmation.
+5. `ui` ne fait pas d'I/O ; `source` ne connaît pas ratatui.
+
+## Modèle de données
+
+```rust
+pub enum Kind { Service, Container }
+
+pub enum Status { Failed, Starting, Running, Exited, Unknown }   // ordre = rang du tri par statut
+
+/// Une ligne du dashboard. Plat, rempli par la source, jamais recomposé par l'UI.
+pub struct Entity {
+    pub kind: Kind,
+    pub name: String,                 // nginx.service | infra-grafana
+    pub unit: String,                 // id technique (unité systemd, id container)
+    pub status: Status,
+    pub cpu_pct: f64,                 // échelle par cœur : 100.0 = un cœur saturé
+    pub cpu_usage_usec: u64,          // compteur cumulatif brut, 0 si la source a déjà le %
+    pub mem_bytes: u64,
+    pub uptime: Option<Duration>,
+    pub restarts: u32,
+    pub exit: Option<ExitInfo>,       // code, oom_killed, fin (RFC 3339 brut)
+    pub pids: u32,
+    pub labels: Vec<String>,          // image, type=service, stack…
+    pub source: &'static str,         // "systemd" | "docker" | "podman"
+}
+
+pub enum SourceStatus {
+    Ready,
+    Degraded(String),   // ex: "cgroup v1 : stats du PID principal seulement"
+    Unavailable(String),// ex: "/var/run/docker.sock: permission denied"
+}
+
+pub trait Source: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn status(&self) -> SourceStatus;
+    /// Échantillon instantané ; renvoie [] si indisponible.
+    /// Pin Box : la méthode doit rester dyn-compatible, le collecteur manipule `Box<dyn Source>`.
+    fn sample(&self) -> Sample<'_>;
+}
+```
+
+## Sources et obtention de chaque information
+
+| Donnée | Systemd | Docker / Podman |
+|---|---|---|
+| Existence, état, uptime, restarts, code de sortie | D-Bus (`zbus`) : `ActiveState`, `SubState`, `Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp` | `bollard` `/containers/json`, `inspect` → `State.Status/ExitCode/OOMKilled/StartedAt/FinishedAt` |
+| RAM / CPU | **cgroup v2** : `memory.current`, `cpu.stat` (`usage_usec`), `pids.current` | cgroup v2 (même walker, sous `/sys/fs/cgroup/.../docker/`) ; repli `stats` de l'API |
+| Logs | `journalctl -u <unit> -n 200 -o json --no-pager` (subprocess, à la demande) | `container_logs` (`tail`, `since`, `timestamps`) |
+| Événements (crash live) | poll `journalctl --since "5 min ago" -p warning -u <unit>` | flux `events` de l'API (branché, borné) |
+
+- **cgroup v2 = la voie principale** : un seul walker de fichiers donne RAM/CPU des services *et*
+  des containers, sans dépendre de la D-Bus ni du daemon. Détection : existence de
+  `/sys/fs/cgroup/cgroup.controllers`.
+- `shortcut: cgroup v1 = stats du PID principal (`/proc/<pid>/status` VmRSS, `/proc/<pid>/stat`),
+  à monter si un parc concerné existe`.
+- % CPU = delta : les compteurs (cgroup `usage_usec`, API Docker) sont **cumulatifs**. Le collecteur
+  conserve l'échantillon N-1 par entité et calcule
+  `Δusage_usec / Δtemps_wall` rapporté au nombre de cœurs. Jamais dans le code de rendu.
+- Logs jamais lus par frame : un subprocess unique à l'ouverture du panneau, tué à la sortie
+  (`kill_on_drop`, `JoinHandle::abort` quand le panneau se ferme).
+- Poll du journal : `journalctl --since "5 min ago" -p warning -u …` une fois toutes les 5 s,
+  **en parallèle** de la collecte des sources (il n'ajoute pas son temps au tick). Unités suivies =
+  services affichés, 64 max.
+- Flux `events` Docker : fenêtre finie de 60 s, 20 événements max, filtres `die`/`oom`/`kill`.
+  Un container supprimé réapparaît en ligne d'incident avec son code de sortie.
+
+## Pipeline
+
+```
+tokio::main
+ ├─ tâche de collecte (tick = interval de la config)
+ │    ├─ sleep(interval) OU réveil immédiat sur le canal tick (touche `r`)
+ │    ├─ for source in sources: sample()        (timeout 900 ms/source)
+ │    ├─ fusion + deltas (échantillon N-1) + tri + limite
+ │    ├─ stats hôte (sysinfo) -> Snapshot.host
+ │    ├─ poll journal -p warning (parallèle, 1 fois / 5 s) -> Snapshot.warnings
+ │    └─ tx.send(Snapshot)
+ └─ boucle ratatui : lit mpsc::Receiver, stocke le dernier Snapshot, rend sur événement
+      └─ panneau de logs : une tâche tokio par ouverture, tuée à la fermeture
+```
+
+- La collecte n'est **jamais** dans le thread d'affichage. L'UI ne rend que le dernier snapshot.
+- Une source qui dépasse son timeout passe en `Degraded("timeout")`, le tick continue.
+- Historique des séries (sparklines) : anneau de 300 points **par entité dans `App`**
+  (`App.series`), pas dans la source. Les entités qui disparaissent sont purgées.
+- Bornes de rendu : tri + `limit` avant de dessiner (un serveur à 300 containers ne dessine pas
+  300 graphes).
+
+## UI
+
+```
+┌ header : hôte, load, CPU total + par cœur, RAM, swap, disque, uptime, [systemd ✓ docker ✓]
+├ cœurs : barres CPU par cœur (8 max, dégradé du thème)      ┐ affichées dès que l'écran
+├ graphe : série CPU/RAM de la sélection (braille U+2800,    │ a 70 colonnes et 22 lignes
+│          dégradé par colonne, un échantillon par demi-colonne)
+├ liste : nom | statut | CPU% | RAM | uptime | redémarrages       (tri, filtre, j/k)
+└ détail : ligne de commande / image, labels, queue de log, dernier crash
+Tab / Shift-Tab : onglets  Services · Containers · Incidents · Logs
+```
+
+- Clés : `q` quitter, `j/k` ou flèches, `g/G`, `/` filtre, `Enter` détail (logs dans l'onglet Logs
+  et Incidents), `Tab` onglet, `s` tri, `t` thème (le pied affiche le thème courant et les autres
+  tant que `t` est pressé), `r` rafraîchir, `?` aide. Souris en v2.
+- ratatui 0.29 couvre tout sans dépendance exotique. Le dégradé « btop » = interpolation linéaire
+  entre deux couleurs selon la valeur (~15 lignes, pas un crate).
+- Icônes Nerd Font **optionnelles** avec repli ASCII : le rendu ne doit pas casser sur un terminal
+  dépouillé.
+- Intégrité du terminal : hook de panic qui journalise dans un fichier puis
+  `disable_raw_mode` + restauration ; gestion `Resize` ; SIGINT/SIGTERM propres ; journalisation
+  dans un fichier (`$XDG_STATE_HOME/dashtop/log`), jamais stdout.
+
+## Configuration
+
+`$XDG_CONFIG_HOME/dashtop/config.toml`, tout optionnel, valeurs par défaut saines.
+
+```toml
+interval = 1.0
+theme = "catppuccin-mocha"
+sort = "cpu"
+limit = 40
+icons = false                 # glyphes Nerd Font dans l'en-tête ; repli ASCII par défaut
+
+[sources]
+systemd = true
+docker = true
+podman = true
+[sources.docker_config]
+socket = "/run/docker.sock"   # podman : idem, API compatible
+podman_socket = "/run/podman/podman.sock"
+
+[themes.stylix]               # palette Stylix écrite par le module NixOS ; base = palette de départ
+base = "nord"
+bg = "1e1e2e"                 # base00, chaîne vide = couleur du terminal
+
+# `[[filter]]` est hors v0 : `deny_unknown_fields` fait retomber le fichier entier sur les
+# défauts (avec un `tracing::warn`), une clé de travers ne démarre pas un dashboard cassé.
+```
+
+Thèmes : les 9 palettes de bashtop + catppuccin-mocha, struct `Theme` de `Style` ratatui
+(`bg`/`ink`/`muted`/`accent`/`selected`/`good`/`warn`/`bad`). `[themes.<nom>]` dans la config en
+ajoute d'autres, par-dessus une `base` ; le module NixOS y écrit la palette Stylix. `--theme` en CLI
+passe devant la config. Dégradé : teinte interpolée sur le chemin court du cercle chromatique
+(`ramp`), 3 paliers ANSI sans truecolor.
+
+CLI : `--config`, `--theme`, `--interval`, `--source systemd|docker|podman`, `--json`.
+`--json` = un échantillon du collecteur sur stdout, une ligne, puis sortie (pas de terminal) :
+`published` (époque Unix), `host`, `entities`, `sources`, `warnings`. `Snapshot.taken` est une
+horloge monotone, il ne sort pas du JSON.
+
+## Matrice de dégradation
+
+| Situation | Comportement affiché |
+|---|---|
+| Pas de D-Bus / pas de systemd | source `systemd` en `Unavailable`, liste des containers seule |
+| `docker.sock` absent | `Unavailable: socket introuvable` |
+| `docker.sock` non lisible | `Unavailable: permission denied — groupe docker` |
+| cgroup v1 | `Degraded: stats du PID principal` |
+| Journal système illisible | panneau de logs vide + `journalctl: accès refusé` |
+| `journalctl` absent (non-systemd) | `Logs indisponibles sur cet hôte` |
+
+Règle : **la raison est lisible à l'écran**, pas enfouie dans un fichier de log.
+
+## Modules
+
+```
+src/main.rs        args (clap), hook de panic, init/restauration terminal, run loop
+src/app.rs         App : Vec<Entity>, sélection, onglet, filtre, anneaux de séries, thème
+src/collector.rs   tick, fan-out, timeout, deltas, tri/limite -> Snapshot
+src/cgroup.rs      walker cgroup v2 + repli /proc
+src/host.rs        sysinfo : load, CPU par cœur, RAM, swap, disque, uptime (échantillonné par le collecteur)
+src/logs.rs        journalctl -o json (borne de lignes, timeout) / bollard logs
+src/source/mod.rs  trait Source, SourceStatus, fusion
+src/source/systemd.rs   zbus : properties des unités
+src/source/docker.rs    bollard : list, inspect, stats, logs, events
+src/ui/mod.rs      render(frame, &App) : header, barres par cœur, liste, détail, logs, journal
+src/ui/graph.rs    sparkline braille + dégradé par colonne
+src/ui/theme.rs    palettes de bashtop + `[themes]` -> Style (`ramp` = dégradé par la teinte)
+src/config.rs      serde, XDG, fusion CLI > config > défauts
+tests/             fixtures cgroup + JSON Docker, snapshots insta
+```
+
+Sens des dépendances autorisé : `main → app/ui/collector`, `collector → source/cgroup/logs`,
+`ui → app/config` . Jamais l'inverse, jamais `ui → source`.
+
+## Dépendances
+
+`ratatui`, `crossterm`, `tokio`, `zbus`, `bollard`, `sysinfo`, `serde`, `serde_json`, `toml`,
+`clap`, `tracing`, `tracing-subscriber`, `palette`, `thiserror`.
+Dev/test : `insta`, `cargo-nextest`, `cargo-watch`, `clippy`, `rustfmt`, `rust-analyzer`.
+Pas de plugin system, pas de DB, pas de telemetry.
+
+## Tests
+
+- Parsers sur fixtures : arbre cgroup simulé, JSON `containers/json` et `inspect` figés dans
+  `tests/fixtures/`.
+- `insta` pour le rendu (un snapshot par onglet, vide / plein / dégradé).
+- Calcul du % CPU : test de delta avec deux échantillons Known → valeur attendue.
+- Tests d'intégration Docker derrière `#[ignore]` (nécessitent un daemon réel).
+- Critère d'entrée de v0 : l'app démarre et rend sur une machine **sans** Docker **et sans** systemd.
+
+## Packaging
+
+- Dev : `flake.nix` (`nix develop`) avec `cargo-nextest`, `cargo-watch`, `just`, `cargo-machete`.
+- Paquet : `packages.<system>.dashtop` et `.#dashtop` via **crane** (`github:ipetkov/crane`,
+  `crane.mkLib`). Source = `lib.cleanSource` : les fixtures de `tests/` sont lues par
+  `include_str!`, la phase de check les exécute.
+- Binaire **musl statique** : `packages.<system>.dashtop-musl` — cross-compilation nixpkgs
+  (`crossSystem = <cpu>-unknown-linux-musl`) + `-C target-feature=+crt-static`. Pas de
+  `cargo-zigbuild` ni `cross` à installer. `cargo install --path .` reste possible.
+- CI : `.github/workflows/ci.yml` = `nix develop -c just check` (fmt + clippy `-D warnings` +
+  nextest, snapshots `insta` compris), puis build des deux binaires musl et contrôle
+  `file … | grep "statically linked"`, artifacts publiés.
+- NixOS : `nixosModules.default` (`nixos-module.nix`) = option `services.dashtop`
+  (`enable`, `package`, `interval`, `logFile`), utilisateur/groupe `dashtop`, membres de
+  `systemd-journal` (et `docker` seulement si le module Docker est activé), service qui écrit un
+  échantillon `--json` par intervalle. Le TUI se lance à la main.
+- README : install, groupes requis (`docker`, `wheel`/`systemd-journal`), export `--json`,
+  limites connues.
+
+## Jalons
+
+| | Contenu | Critère d'acceptation |
+|---|---|---|
+| **v0** | header hôte + liste triable/filtrable services & containers avec CPU/RAM/uptime, nav clavier, thèmes en config, matrice de dégradation | démarre sans paniquer sans Docker et sans systemd |
+| **v1** | onglet Incidents (exit code, OOM, restarts), panneau de logs à la demande (journalctl / `container_logs`) | ouvrir un log ne dégrade pas le framerate |
+| **v1.5** | graphes braille avec historique, dégradés, barres par cœur, sélecteur de thème en direct | rendu stable en 80×24 et en 200×50 |
+| **v2** | packaging crane + musl en CI, module NixOS, export `--json`, souris, GPU (`nvml-wrapper`, exige `libnvidia-ml` sur l'hôte) | binaire musl exécutable sur une Debian/Alpine vierge |
+
+## Hors scope (volontairement)
+
+K8s/k3s, mode distant (SSH/agent), plugins, actions d'écriture sur les services, hot-reload de la
+config, support complet cgroup v1, base de stockage historique.
+
+## Risques connus
+
+- **Privilèges** : journaux système et `docker.sock` exigent des groupes spécifiques. Sans eux
+  l'app tourne mais ampute — c'est la source n°1 de « bug » rapporté, donc affiché à l'écran.
+- **Compteurs cumulatifs** : un CPU % calculé dans l'UI est faux. Test de delta obligatoire.
+- **Volume** : 300 containers → trier/limiter avant rendu, pas de `Chart` par entité.
+- **cgroup v1** : parc ancien (Docker + driver cgroup v1) → stats approximatives, à annoncer.
+- **GPU** : hors périmètre « pur Rust », dépend de la config de l'hôte.

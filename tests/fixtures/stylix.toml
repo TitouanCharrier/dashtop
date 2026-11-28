@@ -1,0 +1,12 @@
+theme = "stylix"
+
+[themes.stylix]
+accent = "89b4fa"
+bad = "f38ba8"
+base = "nord"
+bg = "1e1e2e"
+good = "a6e3a1"
+ink = "cdd6f4"
+muted = "45475a"
+selected = "313244"
+warn = "f9e2af"

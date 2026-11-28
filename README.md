@@ -1,0 +1,197 @@
+# dashtop
+
+Dashboard TUI, en lecture seule, des **services systemd** et des **containers Docker/Podman** d'un
+serveur : CPU, RAM, uptime, redémarrages, incidents (code de sortie, OOM), logs à la demande.
+Inspiré de btop/bashtop, pensé pour un serveur headless. Spec : [`Architecture.md`](Architecture.md).
+
+```
+dashtop            # l'écran
+dashtop --json     # un échantillon sur stdout, pour scripter
+```
+
+## Installer
+
+```bash
+nix run .#dashtop                       # depuis le dépôt
+nix build .#dashtop                     # ./result/bin/dashtop
+cargo install --path .                  # cargo, dans $CARGO_HOME/bin
+```
+
+Binaire **musl statique** (aucune lib C à poser, fonctionne sur une Debian/Alpine vierge) :
+
+```bash
+nix build .#packages.x86_64-linux.dashtop-musl     # ./result/bin/dashtop
+nix build .#packages.aarch64-linux.dashtop-musl    # sur un hôte aarch64 (la CI : ubuntu-24.04-arm)
+```
+
+En CI (`check & distribute`), les deux binaires sont publiés en artifacts.
+
+### Depuis l'arbre, sans rien installer
+
+L'app n'est pas dans les paquets : elle se lance depuis le dépôt.
+
+```bash
+nix develop          # puis : cargo run, cargo run -- --json, cargo nextest run
+just run             # cargo run
+just stylix nord     # palette Stylix (base16) sans NixOS, et dashtop la lit
+```
+
+`just stylix <schéma>` accepte un nom de schéma `pkgs.base16-schemes` (`gruvbox-dark-hard`,
+`catppuccin-mocha`…) ou un chemin vers un `.yaml` de palette ; il écrit
+`target/dashtop-stylix.toml`, la même config que le module NixOS écrirait dans `/etc/dashtop`.
+
+## Groupes et privilèges
+
+C'est la source n°1 de « ça n'affiche rien ». dashtop démarre toujours, et **écrit à l'écran** ce
+qui lui manque — il ne panique jamais sur un socket absent.
+
+| Ce que vous voulez lire | Ce qu'il faut |
+|---|---|
+| Services systemd (état, uptime, redémarrages) | accès D-Bus système : rien de plus sur un poste desktop ; à distance, groupe `wheel` (sudo) |
+| Logs du journal système (`journalctl`) | groupe `systemd-journal` |
+| Containers Docker | groupe `docker` (ou accès `/var/run/docker.sock`) |
+| Containers Podman | `systemctl --user start podman.socket` (rootless) ; le socket est trouvé seul dans `$XDG_RUNTIME_DIR/podman/podman.sock` |
+
+```bash
+sudo usermod -aG docker,systemd-journal $USER   # puis reopening de la session
+systemctl --user start podman.socket            # Podman rootless
+```
+
+## Configuration
+
+`$XDG_CONFIG_HOME/dashtop/config.toml`, tout optionnel, `/etc/dashtop/config.toml` en repli (c'est
+là que le module NixOS écrit). Une clé de travers = défauts + un `tracing::warn` dans le journal,
+jamais un refus de démarrer.
+
+```toml
+interval = 1.0
+theme = "catppuccin-mocha"      # voir la liste ci-dessous, ou un nom de [themes]
+sort = "cpu"                    # cpu | ram | name | uptime | status | restarts
+limit = 40                      # lignes rendues, toutes sources confondues
+icons = false                   # glyphes Nerd Font dans l'en-tête, repli ASCII par défaut
+
+# Thèmes livrés, les palettes de bashtop : catppuccin-mocha (défaut), default_black, flat-remix,
+# flat-remix-light, greyscale, gruvbox_dark, monokai, nord, solarized_dark, whiteout. `t` les
+# parcourt dans cet ordre. Couleurs vraies si `COLORTERM=truecolor`, sinon 3 paliers ANSI.
+
+[themes.stylix]                 # palette Stylix, écrite par le module NixOS
+base = "nord"                   # palette de départ pour les champs laissés de côté
+bg = "1e1e2e"                   # base00 ; chaîne vide = couleur du terminal
+ink = "cdd6f4"                  # base05
+muted = "45475a"                # base03
+accent = "89b4fa"               # base0D
+selected = "313244"             # base02
+good = "a6e3a1"                 # base0B
+warn = "f9e2af"                 # base0A
+bad = "f38ba8"                  # base08
+
+[sources]
+systemd = true
+docker = true
+podman = true                 # collecté par défaut ; source affichée « podman »
+[sources.docker_config]
+socket = "/var/run/docker.sock"
+podman_socket = "/run/user/1000/podman/podman.sock"   # rootless ; /run/podman/podman.sock en rootful
+```
+
+CLI devant la config : `--config`, `--theme`, `--interval`, `--source systemd|docker|podman`,
+`--json`.
+Journal de dashtop : `$XDG_STATE_HOME/dashtop/dashtop.log`.
+
+## Clés
+
+`q` quitter · `j`/`k` (ou flèches) déplacer · `g`/`G` premier/dernier · `/` filtrer (Échap efface) ·
+`Entrée` détail, et lecture des logs dans les onglets Logs et Incidents · `Tab`/`Shift-Tab` onglet ·
+`s` tri · `t` thème (le pied liste les thèmes tant que `t` est pressé) · `r` rafraîchir · `?` aide.
+
+## NixOS
+
+```nix
+{ inputs, config, ... }:
+{
+  imports = [ inputs.dashtop.nixosModules.default ];
+  services.dashtop = {
+    enable = true;                              # service d'export JSON + user/group
+    package = inputs.dashtop.packages.x86_64-linux.dashtop;
+    interval = 30;
+    logFile = "/var/lib/dashtop/snapshots.jsonl";
+    stylix = true;                              # palette Stylix comme thème (défaut : false)
+  };
+}
+```
+
+Le module crée l'utilisateur `dashtop` (groupes `dashtop`, `systemd-journal`, `docker`) et un service
+qui écrit un échantillon `--json` par intervalle. Le TUI lui-même se lance à la main.
+
+### Thème Stylix
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  imports = [ inputs.dashtop.nixosModules.default ];
+
+  stylix.enable = true;
+  stylix.base16Scheme = "${pkgs.base16-schemes}/share/themes/gruvbox-dark-hard.yaml";
+
+  services.dashtop = {
+    enable = true;        # le service d'export : optionnel pour le thème
+    stylix = true;        # suffit à lui seul pour thémer le TUI
+  };
+}
+```
+
+`stylix = true` écrit `/etc/dashtop/config.toml`, thème nommé `stylix` :
+
+| rôle dashtop | base16 | | rôle dashtop | base16 |
+|---|---|---|---|---|
+| `bg` fond des panneaux | `base00` | | `good` service actif | `base0B` |
+| `ink` texte | `base05` | | `warn` en cours / instable | `base0A` |
+| `muted` texte discret | `base03` | | `bad` échoué | `base08` |
+| `accent` titres, raccourcis | `base0D` | | `selected` ligne sélectionnée | `base02` |
+
+- Stylix doit être **activé au niveau système** (`stylix.enable = true`) : la palette est lue dans
+  `config.lib.stylix.colors`. Stylix côté home-manager seul ne donne rien, dashtop garde alors les
+  couleurs du terminal.
+- Dashtop lit `$XDG_CONFIG_HOME/dashtop/config.toml`, puis `/etc/dashtop/config.toml` en repli : un
+  `theme = "nord"` dans ta config utilisateur **gagne** sur Stylix. `dashtop --theme stylix` force le
+  thème sans rien écrire.
+- Après `nix run .#switch-to-configuration switch` (ou `nixos-rebuild switch`), `cat
+  /etc/dashtop/config.toml` montre la palette injectée. `t` affiche le thème courant, le nom
+  affiché est `stylix`.
+- `nix build .#checks.x86_64-linux.stylix` compare le fichier que le module produit aux fixtures
+  lues par les tests de la config (`cmp`, + « Stylix désactivé : rien écrit »).
+- Pas de NixOS sous la main ? `just stylix gruvbox-dark-hard` écrit la même palette dans
+  `target/dashtop-stylix.toml` et lance le TUI avec : le thème stylix se voit depuis l'arbre.
+
+## Export JSON
+
+```bash
+dashtop --json | jq '.entities[] | select(.status=="Failed") | .name'
+```
+
+Une ligne, un échantillon : `published` (époque Unix), `host`, `entities`, `sources` (avec la raison
+de chaque source absente), `warnings`. `dashtop` n'ouvre pas de terminal dans ce mode.
+
+## Limites connues
+
+- **Lecture seule** : dashtop ne démarre et n'arrête rien.
+- CPU % = delta de compteurs cumulatifs entre deux échantillons ; le premier tick d'une entité
+  affiche 0.0, c'est normal.
+- Collecte séquentielle par source : au-delà de ~300 containers, le timeout de 900 ms du tick
+  coupe la source (`Degraded: timeout`) — la liste reste lisible, l'état est à l'écran.
+- Logs = `journalctl` en subprocess borné (200 lignes, 5 s), tué quand le panneau se ferme ;
+  podman via son socket API.
+- Fenêtres bornées par conception : avertissements du journal sur 5 min, événements Docker sur
+  60 s (20 max). Un crash vu il y a plus longtemps ne s'affiche pas.
+- cgroup v1 : RAM/CPU du seul processus principal (repli `/proc`), pas la somme de la cgroup.
+- Pas de Kubernetes, pas de GPU, pas de souris, pas d'historique persistant : voir « Hors scope ».
+
+## Une machine n'a souvent qu'une seule source
+
+C'est le chemin normal : chaque source absente s'écrit en haut de l'écran avec la raison et la
+commande qui la répare (`podman rootless : systemctl --user start podman.socket`). Pour n'afficher
+que ce qui tourne ici, sans les lignes de dégradation des autres :
+
+```bash
+dashtop --source podman     # | systemd | docker
+```

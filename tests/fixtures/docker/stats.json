@@ -1,0 +1,23 @@
+{
+  "read": "2026-11-28T10:00:00Z",
+  "preread": "2026-11-28T09:59:00Z",
+  "pids_stats": { "current": 6 },
+  "num_procs": 6,
+  "storage_stats": {},
+  "blkio_stats": {},
+  "cpu_stats": {
+    "cpu_usage": { "total_usage": 5000000000, "usage_in_kernelmode": 1000000000, "usage_in_usermode": 4000000000 },
+    "system_cpu_usage": 8000000000,
+    "online_cpus": 4,
+    "throttling_data": { "periods": 0, "throttled_periods": 0, "throttled_time": 0 }
+  },
+  "precpu_stats": {
+    "cpu_usage": { "total_usage": 4500000000, "usage_in_kernelmode": 900000000, "usage_in_usermode": 3600000000 },
+    "system_cpu_usage": 7000000000,
+    "online_cpus": 4,
+    "throttling_data": { "periods": 0, "throttled_periods": 0, "throttled_time": 0 }
+  },
+  "memory_stats": { "usage": 214748364, "max_usage": 300000000, "limit": 1073741824 },
+  "name": "grafana",
+  "id": "9f1c2b3a4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80"
+}

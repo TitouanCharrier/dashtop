@@ -1,0 +1,232 @@
+//! Bibliothèque de `dashtop`. Le binaire (`src/main.rs`) ne fait que la brancher.
+//! Les tests d'intégration (`tests/`) passent par ici, ce qui vérifie le critère
+//! « démarre et rend sans Docker et sans systemd » sur le vrai code.
+
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::execute;
+use futures::StreamExt;
+use ratatui::{backend::CrosstermBackend, Terminal};
+use tokio::sync::mpsc;
+
+pub mod app;
+pub mod cgroup;
+pub mod collector;
+pub mod config;
+pub mod host;
+pub mod logs;
+pub mod source;
+pub mod ui;
+
+pub use app::App;
+pub use config::Config;
+
+/// Sources demandées par la config. Une source absente de la machine reste dans la liste :
+/// c'est son `SourceStatus` qui explique à l'écran pourquoi elle n'a rien.
+pub fn sources(cfg: &Config) -> Vec<Box<dyn source::Source>> {
+    let mut out: Vec<Box<dyn source::Source>> = Vec::new();
+    if cfg.sources.systemd {
+        out.push(Box::new(source::systemd::SystemdSource::default()));
+    }
+    if cfg.sources.docker {
+        out.push(Box::new(source::docker::DockerSource::new(
+            "docker",
+            cfg.sources.docker_config.socket.clone(),
+        )));
+    }
+    if cfg.sources.podman {
+        out.push(Box::new(source::docker::DockerSource::new(
+            "podman",
+            cfg.sources.docker_config.podman_socket.clone(),
+        )));
+    }
+    out
+}
+
+/// Le chemin d'un snapshot vers l'écran. La boucle ne rend que le dernier snapshot reçu.
+pub async fn run(
+    cfg: &Config,
+    rx: &mut mpsc::Receiver<source::Snapshot>,
+    tick: &mpsc::Sender<()>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    crossterm::terminal::enable_raw_mode()?;
+    execute!(io::stdout(), crossterm::terminal::EnterAlternateScreen)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+
+    let mut app = App::start(cfg, logs::probe().await);
+    // Lecture des logs : une tâche par ouverture de panneau. Le rendu n'attend jamais une lecture.
+    let (log_tx, mut log_rx) = mpsc::channel::<(String, Result<Vec<String>, String>)>(1);
+    let mut fetching: Option<(String, tokio::task::JoinHandle<()>)> = None;
+    // EventStream impl futures::Stream (feature `event-stream` de crossterm).
+    let mut keys = EventStream::new();
+    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+
+    loop {
+        terminal.draw(|frame| ui::render(frame, &app))?;
+
+        tokio::select! {
+            event = keys.next() => match event {
+                Some(Ok(Event::Key(key))) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+                    handle_key(&mut app, key.code, key.modifiers, tick);
+                }
+                // Resize : ratatui recalcule la surface dès le draw suivant (auto_resize).
+                Some(Ok(_)) => {}
+                Some(Err(e)) => {
+                    tracing::warn!("événement terminal: {e}");
+                    app.running = false;
+                }
+                None => app.running = false,
+            },
+            snapshot = rx.recv() => match snapshot {
+                Some(s) => app.apply(s),
+                None => app.running = false,
+            },
+            read = log_rx.recv() => {
+                if let Some((unit, out)) = read {
+                    app.set_logs(&unit, out);
+                }
+            },
+            _ = sigint.recv() => app.running = false,
+            _ = sigterm.recv() => app.running = false,
+        }
+
+        if !app.running {
+            break;
+        }
+
+        // Panneau de logs : un seul subprocess par ouverture, tué dès que le panneau se ferme
+        // (`kill_on_drop` dans `logs::run`, Architecture.md « jamais lu par frame »).
+        let want = app.logs_open.clone();
+        if fetching.as_ref().map(|(u, _)| u.as_str()) != want.as_deref() {
+            if let Some((_, handle)) = fetching.take() {
+                handle.abort();
+            }
+            if let (Some(want), Some(entity)) = (want, app.current().cloned()) {
+                let cfg = cfg.clone();
+                let tx = log_tx.clone();
+                fetching = Some((
+                    want.clone(),
+                    tokio::spawn(async move {
+                        let out = logs::fetch(&cfg, &entity).await;
+                        let _ = tx.send((want, out)).await;
+                    }),
+                ));
+            }
+        }
+    }
+
+    restore_terminal()?;
+    tracing::info!("arrêté proprement");
+    Ok(())
+}
+
+/// Toutes les touches de v0 (case 47). La saisie du filtre capte les caractères quand
+/// `filtering` est actif.
+pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &mpsc::Sender<()>) {
+    if app.filtering {
+        match code {
+            KeyCode::Char(c) => app.push_filter(c),
+            KeyCode::Backspace => app.pop_filter(),
+            // Échap et Entrée quittent la saisie ; Entrée laisse le filtre en place.
+            KeyCode::Esc => {
+                app.clear_filter();
+                app.filtering = false;
+            }
+            KeyCode::Enter => app.filtering = false,
+            KeyCode::Tab => app.filtering = false,
+            _ => {}
+        }
+        return;
+    }
+
+    // Le sélecteur de thème s'efface dès qu'on touche à autre chose que `t`.
+    if app.theme_notice && !matches!(code, KeyCode::Char('t')) {
+        app.theme_notice = false;
+    }
+
+    match (code, modifiers) {
+        (KeyCode::Char('q'), _) => app.running = false,
+        (KeyCode::Char('j') | KeyCode::Down, _) => app.move_selection(1),
+        (KeyCode::Char('k') | KeyCode::Up, _) => app.move_selection(-1),
+        (KeyCode::Char('g'), KeyModifiers::NONE) => app.jump(true),
+        (KeyCode::Char('G') | KeyCode::PageDown, _) => app.jump(false),
+        (KeyCode::Char('g'), KeyModifiers::CONTROL) | (KeyCode::PageUp, _) => app.jump(true),
+        (KeyCode::Tab, _) => app.next_tab(),
+        (KeyCode::BackTab, _) => app.prev_tab(),
+        (KeyCode::Char('s'), _) => app.cycle_sort(),
+        (KeyCode::Char('t'), _) => app.cycle_theme(),
+        (KeyCode::Char('r'), _) => {
+            // Le collecteur est réveillé : le prochain échantillon est immédiat.
+            let _ = tick.try_send(());
+        }
+        (KeyCode::Char('?'), _) => app.help = !app.help,
+        // `Entrée` lit les logs là où l'arrêt d'une entité se consulte (Logs, Incidents).
+        (KeyCode::Enter, _) if matches!(app.tab, app::Tab::Logs | app::Tab::Incidents) => {
+            app.toggle_logs();
+        }
+        (KeyCode::Enter, _) => app.detail = !app.detail,
+        (KeyCode::Char('/'), _) => app.filtering = true,
+        _ => {}
+    }
+}
+
+/// Remet le terminal en état : appelé à la sortie ET depuis le hook de panic.
+pub fn restore_terminal() -> io::Result<()> {
+    crossterm::terminal::disable_raw_mode()?;
+    execute!(io::stdout(), crossterm::terminal::LeaveAlternateScreen)
+}
+
+/// Hook de panic : journal, puis terminal rendu exploitable, puis message sur stderr.
+pub fn install_panic_hook(log: PathBuf) {
+    std::panic::set_hook(Box::new(move |info| {
+        // Le terminal d'abord : un shell cassé rend le rapport de bug inutilisable.
+        let _ = restore_terminal();
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "panic sans message".into());
+        let where_ = info
+            .location()
+            .map(ToString::to_string)
+            .unwrap_or_else(|| "inconnu".into());
+        let _ = append_log(&log, &format!("panic: {payload} à {where_}\n"));
+        eprintln!(
+            "dashtop a paniqué : {payload} à {where_}\njournal : {}",
+            log.display()
+        );
+    }));
+}
+
+/// `$XDG_STATE_HOME/dashtop`, défaut `$HOME/.local/state/dashtop`.
+pub fn log_dir() -> PathBuf {
+    let base = match std::env::var_os("XDG_STATE_HOME") {
+        Some(v) => PathBuf::from(v),
+        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join(".local")
+            .join("state"),
+    };
+    base.join("dashtop")
+}
+
+pub fn log_path() -> PathBuf {
+    log_dir().join("dashtop.log")
+}
+
+pub fn append_log(path: &Path, line: &str) -> io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(line.as_bytes())
+}
+
+/// Écarte les intervalles absurdement courts qui satureraient le canal de l'UI.
+pub fn clamp_interval(secs: f64) -> Duration {
+    Duration::from_secs_f64(secs.max(0.05))
+}
