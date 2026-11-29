@@ -134,6 +134,10 @@ haut, dans 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa g
 l'esprit de `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL) : 36 glyphes, aucune table de mots-clés à
 tenir, et des pleins quelle que soit la police.
 
+Les graphes sont ceux de btop : une cellule braille porte deux échantillons consécutifs, la ligne
+est continue et part de la ligne de base. L'échelle est figée (100 % pour le CPU, échelle adaptative de
+btop pour réseau et écriture) : le graphe défile, il ne se remet pas à l'échelle à chaque rafraîchissement.
+
 Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
 chiffre. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
 premier (4 lectures de journal en parallèle maximum) ; il n'y a pas à passer sur chaque carte. Les

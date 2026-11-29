@@ -11,6 +11,41 @@ pub const SERIES_LEN: usize = 300;
 /// Cartes épinglées sur l'écran d'accueil : au-delà, l'écran ne tient plus en 2 colonnes.
 pub const PINS_MAX: usize = 8;
 
+/// Plancher d'échelle des graphes octets/s, celui de btop : 10 KiB/s.
+const GRAPH_MIN_SCALE: f64 = 10.0 * 1024.0;
+
+/// Échelle d'un graphe octets/s, la hystérésis de btop (`graph_max` de `btop_collect.cpp`) : elle
+/// monte à 1,3 fois la moyenne après 5 points qui la dépasse, redescend à 3 fois la moyenne après
+/// 5 points sous un dixième d'elle. Entre deux elle est figée : le graphe ne bouge pas en défilant.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GraphScale {
+    /// Valeur qui remplit le graphe, 0 = pas encore d'échelle.
+    pub max: f64,
+    up: u8,
+    down: u8,
+}
+
+impl GraphScale {
+    fn update(&mut self, ring: &VecDeque<[f64; 4]>, slot: usize) {
+        let v = ring.back().copied().unwrap_or([0.0; 4])[slot];
+        if v > self.max {
+            self.up = self.up.saturating_add(1);
+            self.down = self.down.saturating_sub(1);
+        } else if self.max > GRAPH_MIN_SCALE && v < self.max / 10.0 {
+            self.down = self.down.saturating_add(1);
+            self.up = self.up.saturating_sub(1);
+        }
+        if self.up < 5 && self.down < 5 {
+            return;
+        }
+        let n = 5usize.min(ring.len()).max(1);
+        let avg = ring.iter().rev().take(n).map(|p| p[slot]).sum::<f64>() / n as f64;
+        self.max = (avg * if self.up >= 5 { 1.3 } else { 3.0 }).max(GRAPH_MIN_SCALE);
+        self.up = 0;
+        self.down = 0;
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct App {
     pub entities: Vec<Entity>,
@@ -51,6 +86,9 @@ pub struct App {
     /// Série par entité : [cpu %, octets RAM, réseau octets/s, écriture disque octets/s], anneau
     /// de `SERIES_LEN` points : ce que dessinent le graphe de la sélection et les cartes épinglées.
     pub series: HashMap<String, VecDeque<[f64; 4]>>,
+    /// Échelle des graphes octets/s par entité [réseau, écriture] : la hystérésis de btop, voir
+    /// `GraphScale`. Elle ne change pas à chaque tick, le graphe ne se remet pas à l'échelle.
+    pub graph_scale: HashMap<String, [GraphScale; 2]>,
     /// Compteurs cumulatifs (réseau, écriture) du dernier échantillon : les octets/s en sont la delta.
     pub counters: HashMap<String, (u64, u64)>,
     /// Écart entre deux échantillons : la base de temps des octets/s.
@@ -102,6 +140,7 @@ impl App {
             card_logs: HashMap::new(),
             card_log_errors: HashMap::new(),
             series: HashMap::new(),
+            graph_scale: HashMap::new(),
             counters: HashMap::new(),
             since: None,
             pinned: Vec::new(),
@@ -174,13 +213,30 @@ impl App {
                 ring.pop_front();
             }
             ring.push_back([e.cpu_pct, e.mem_bytes as f64, net_rate, write_rate]);
+            let scales = self.graph_scale.entry(e.name.clone()).or_default();
+            scales[0].update(ring, 2);
+            scales[1].update(ring, 3);
         }
         // Les entités supprimées ne laissent pas traîner 300 points.
         if self.series.len() > self.entities.len() + 128 {
             let live: HashSet<&str> = self.entities.iter().map(|e| e.name.as_str()).collect();
             self.series.retain(|name, _| live.contains(name.as_str()));
             self.counters.retain(|name, _| live.contains(name.as_str()));
+            self.graph_scale
+                .retain(|name, _| live.contains(name.as_str()));
         }
+    }
+
+    /// Échelle du graphe d'une série : le pourcentage a 100 figé (comme le graphe cpu de btop),
+    /// réseau et écriture prennent l'échelle adaptative de l'entité.
+    pub fn graph_scale(&self, name: &str, slot: usize) -> f64 {
+        if slot == 0 {
+            return 100.0;
+        }
+        self.graph_scale
+            .get(name)
+            .map(|s| s[slot - 2].max)
+            .unwrap_or(0.0)
     }
 
     /// Cartes affichées : les entités épinglées, dans l'ordre d'épinglage. Une entité épinglée qui
@@ -533,6 +589,53 @@ mod tests {
         }
         assert_eq!(app.history.len(), SERIES_LEN);
         assert_eq!(app.totals(), (1.0, 1024));
+    }
+
+    fn net(bytes: u64) -> Entity {
+        let mut e = entity(Kind::Service, "a", Status::Running);
+        e.net_bytes = Some(bytes);
+        e
+    }
+
+    /// L'échelle d'un graphe octets/s suit l'hystérésis de btop : installée, elle est figée à
+    /// taux constant, et un pic ne la remonte qu'après 5 dépassements — le graphe défile sans
+    /// se remettre à l'échelle.
+    #[test]
+    fn lechelle_dun_graphe_ne_bouge_pas_a_chaque_tick() {
+        let mut app = App::new();
+        let mut bytes = 0u64;
+        for _ in 0..10 {
+            bytes += 1 << 15;
+            app.apply(snap(vec![net(bytes)]));
+        }
+        let scale = app.graph_scale("a", 2);
+        assert!(scale >= GRAPH_MIN_SCALE, "échelle installée : {scale}");
+        for _ in 0..10 {
+            bytes += 1 << 15;
+            app.apply(snap(vec![net(bytes)]));
+            assert_eq!(
+                app.graph_scale("a", 2),
+                scale,
+                "échelle figée à taux constant"
+            );
+        }
+
+        bytes += 1 << 20;
+        app.apply(snap(vec![net(bytes)]));
+        assert_eq!(
+            app.graph_scale("a", 2),
+            scale,
+            "un dépassement isolé ne remet rien à l'échelle"
+        );
+        for _ in 0..4 {
+            bytes += 1 << 20;
+            app.apply(snap(vec![net(bytes)]));
+        }
+        assert!(
+            app.graph_scale("a", 2) > scale,
+            "5 dépassements : l'échelle suit le pic"
+        );
+        assert_eq!(app.graph_scale("a", 0), 100.0, "le cpu a 100 % figé");
     }
 
     /// Le graphe dessine la série de l'entité : anneau borné, et purge des entités parties.

@@ -439,7 +439,16 @@ fn render_card_graphs(frame: &mut Frame, graphs: Rect, app: &App, e: &Entity, ro
     let width = (graphs.width as usize).saturating_sub(5);
     let lines: Vec<Line> = [("cpu", 0), ("net", 2), ("io", 3)]
         .iter()
-        .flat_map(|(label, slot)| bar_block(label, &points(*slot), width, rows, t))
+        .flat_map(|(label, slot)| {
+            bar_block(
+                label,
+                &points(*slot),
+                width,
+                rows,
+                t,
+                app.graph_scale(&e.name, *slot),
+            )
+        })
         .collect();
     frame.render_widget(Paragraph::new(lines), graphs);
 }
@@ -521,8 +530,9 @@ fn bar_block(
     width: usize,
     height: usize,
     t: &Theme,
+    scale: f64,
 ) -> Vec<Line<'static>> {
-    let rows = graph::bars(points, width, height, t);
+    let rows = graph::bars(points, width, height, t, scale);
     if rows.is_empty() {
         return vec![Line::from(vec![
             Span::styled(format!("{label:5}"), Style::default().fg(t.muted)),
