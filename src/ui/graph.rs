@@ -1,5 +1,5 @@
-//! Graphe en aire braille, le modèle de btop : un échantillon par colonne, rempli du bas
-//! jusqu'au niveau, couleur du dégradé par colonne.
+//! Graphe en aire braille, le modèle de btop : un échantillon par sous-colonne, la série remplit
+//! le graphe par la droite (la droite = le présent), la colonne est pleine du bas jusqu'au niveau.
 //!
 //! Pas de crate de sparkline : une grille de bits et le dégradé du thème.
 
@@ -16,7 +16,8 @@ const DOTS: [[u16; 4]; 2] = [
 ];
 
 /// `width` cellules par `height` lignes de texte : la série tient exactement dans le panneau.
-/// Une cellule porte deux échantillons ; sa couleur suit la hauteur de sa colonne.
+/// Une cellule porte deux colonnes. Le graphe est rempli par la droite : pas de colonne vide à
+/// droite de la série, et chaque colonne part de la ligne de base, sans point suspendu.
 pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(String, Vec<Color>)> {
     let levels = height * 4;
     if width == 0 || levels == 0 || points.is_empty() {
@@ -24,12 +25,14 @@ pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(Stri
     }
     let cols = width * 2;
     let max = points.iter().fold(0.0f64, |a, &b| a.max(b)).max(1.0);
-    let start = points.len().saturating_sub(cols);
+    let series = &points[points.len().saturating_sub(cols)..];
+    let off = cols - series.len();
     let mut grid = vec![vec![0u16; width]; height];
     let mut colmax = vec![0.0f64; cols];
-    for (x, &p) in points[start..].iter().enumerate() {
+    for (i, &p) in series.iter().enumerate() {
+        let x = off + i;
+        colmax[x] = p;
         let level = ((p / max * levels as f64).floor() as usize).min(levels - 1);
-        colmax[x] = colmax[x].max(p);
         // L'aire est remplie : tous les points sous le niveau sont allumés, comme dans btop.
         for l in 0..=level {
             grid[(levels - 1 - l) / 4][x / 2] |= DOTS[x % 2][l % 4];
@@ -144,5 +147,36 @@ mod tests {
     fn une_serie_vide_ne_dessine_rien() {
         assert!(bars(&[], 4, 1, &t()).is_empty());
         assert!(bars(&[1.0], 0, 1, &t()).is_empty());
+    }
+
+    /// Une série plus courte que le graphe remplit par la droite, comme dans btop : le dernier
+    /// échantillon touche le bord droit, les colonnes vides sont à gauche.
+    #[test]
+    fn une_serie_courte_remplit_le_graphe_par_la_droite() {
+        let rows = bars(&[0.5, 1.0], 3, 1, &t());
+        let cells: Vec<u32> = rows[0].0.chars().map(|c| c as u32).collect();
+        assert_eq!(cells[0], 0x2800, "gauche du graphe : vide");
+        assert_eq!(
+            cells[2],
+            0x2800 + 0xFE,
+            "droite : 0,5 puis 1,0 collés au bord : {cells:?}"
+        );
+    }
+
+    /// Le tracé part de la ligne de base : une colonne basse n'allume que le point du bas, jamais
+    /// un point isolé au milieu du panneau.
+    #[test]
+    fn le_tracé_part_de_la_ligne_de_base() {
+        let rows = bars(&[1.0, 0.1, 1.0, 0.1], 2, 2, &t());
+        assert_eq!(
+            rows[1].0.chars().next().unwrap() as u32,
+            0x2800 + 0xD5,
+            "ligne du bas : pics pleins + point de base du creux"
+        );
+        assert_eq!(
+            rows[0].0.chars().next().unwrap() as u32,
+            0x2800 + 0x55,
+            "ligne du haut : les pics seuls, aucun point isolé"
+        );
     }
 }
