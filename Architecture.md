@@ -120,20 +120,12 @@ tokio::main
 └ carte en grand : la sélection seule, header conservé, logs défilés (j/k, g/G, /, n/N)
 ```
 
-- **Les seuls graphes de l'écran sont dans les cartes** : l'aire braille U+2800 de btop
-  (`Graph::_create` de `btop_draw.cpp), recopiée dans `src/ui/graph.rs` — une cellule porte **deux
-  échantillons** consécutifs, chacun quantifié sur 5 niveaux, la table des 25 symboles `braille_up`
-  encode le passage de la valeur précédente à la courante : la ligne est continue, jamais un point posé
-  seul. Le zéro reste visible au 1er niveau **dans la rangée du bas** (`no_zero`) ; au-dessus, une
-  colonne basse laisse la rangée vide, jamais un point suspendu. Une rangée par carte, deux dans la carte
-  agrandie ; la couleur est celle de la cellule sur une rangée, celle de la rangée entière sinon — vert
-  en bas, rouge en haut.
-- **L'échelle d'un graphe ne bouge pas à chaque tick** (le graphe de btop défile, il ne se dessine pas
-  à chaque fois) : le CPU a 100 % figé, réseau et écriture disk use l'hystérésis de `graph_max` de
-  btop — montée à 1,3 fois la moyenne après 5 dépassements, redescente à 3 fois la moyenne après 5
-  points sous un dixième de l'échelle, plancher 10 KiB/s (`App::graph_scale`). Une colonne déjà dessinée
-  garde donc sa hauteur en défilant. Le panneau « cœurs » (barres par cœur) et le panneau « graphe » de
-  la sélection sont retirés : le header donne le CPU total et le nombre de cœurs.
+- **Les seuls graphes de l'écran sont dans les cartes** : aire braille U+2800 **remplie du bas jusqu'au
+  niveau** (le modèle de btop, ni blocs ni ligne de points), un échantillon par demi-colonne. La couleur
+  vient de la **hauteur de la cellule**, bornée par la valeur de la colonne : un caractère braille porte
+  une seule couleur, donc la teinte change d'une rangée à l'autre — vert en bas, orange au milieu, rouge
+  en haut, et une colonne basse reste verte du bas en haut. Le panneau « cœurs » (barres par cœur) et le
+  panneau « graphe » de la sélection sont retirés : le header donne le CPU total et le nombre de cœurs.
 - **Règle** : une ligne de traits sépare les graphes des logs, dans la carte et dans la carte agrandie.
 
 - Clés : `q` quitter, `↑↓` (`j/k`) rangée de cartes, `←→` (`h/l`) colonne, `g/G` première/dernière,
@@ -231,7 +223,7 @@ src/source/mod.rs  trait Source, SourceStatus, fusion
 src/source/systemd.rs   zbus : `ListUnits` + `Properties.GetAll`
 src/source/docker.rs    bollard : list, inspect, stats, logs, events
 src/ui/mod.rs      render(frame, &App) : header (système + processus dashtop), cartes, logs, recherche
-src/ui/graph.rs    aires braille de btop (2 échantillons par cellule) + dégradé
+src/ui/graph.rs    aires braille + dégradé par rangée (couleur par cellule)
 src/ui/theme.rs    palettes de bashtop + `[themes]` -> Style (`ramp` = dégradé par la teinte)
 src/config.rs      serde, XDG, fusion CLI > config > défauts
 tests/             fixtures cgroup + JSON Docker, snapshots insta
