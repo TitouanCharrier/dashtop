@@ -88,13 +88,15 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 - [x] Écran d'accueil (`h`, écran de départ) : les cartes épinglées en deux colonnes, dans l'ordre
       d'épinglage ; `d` vide l'accueil ; une entité épinglée qui part laisse sa carte partir — `h` et la
       liste retirés au bloc 10, l'accueil est devenu le seul écran
-- [x] Carte : ascii art reconnaissable (nginx, postgres, docker, grafana…, repli engrenage/caisson),
-      CPU %, RAM, pids, trois graphes braille (CPU, réseau, écriture disque), zone de logs
+- [x] Carte : ascii art = la première lettre du nom encadrée (case 16, remplace la table de
+      mots-clés nginx/postgres/docker…), CPU %, RAM, pids, trois graphes braille (CPU, réseau,
+      écriture disque), zone de logs
 - [x] Compteurs réseau et écriture disque par entité (`io.stat`, `/proc/<pid>/io`, `networks` et `blkio`
       de l'API) : les octets/s sont la delta entre deux échantillons, `non mesuré` quand la source n'a
       pas le compteur (le réseau n'existe pas par service)
-- [x] Logs : la carte sélectionnée est lue par la boucle (un seul subprocess), les autres cartes gardent
-      les dernières lignes déjà lues ; `Entrée` agrandit les logs de la carte
+- [x] Logs : la carte sélectionnée est lue par la boucle (un seul subprocess), les autres cartes
+      gardent les dernières lignes déjà lues, et se lisent en arrière-plan dès l'ouverture (case 16) ;
+      `Entrée` agrandit les logs de la carte
 - [x] Critère : accueil rendu en 60×18, 80×24 et 200×60 sans panic, grille de cartes bornée
 
 ## 10. Vue unique : les cartes
@@ -193,6 +195,38 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
         la ligne de ta panic ; la garde remise, 150 tests passent, fmt + clippy `-D warnings`.
       - **Ce que je n'ai pas pu vérifier** : `run` en entier sur un vrai terminal (la sandbox n'a
         pas de tty) : le test exerce la forme exacte de la boucle, pas la boucle elle-même.
+
+## 16. Logs de toutes les cartes, marge et lettre (corrections demandées après usage)
+
+Trois corrections demandées après usage, sur la carte elle-même :
+
+- [x] Logs à l'ouverture : les logs de **toutes** les cartes épinglées s'affichent sans qu'on
+      passe dessus une par une. La boucle lit la carte sélectionnée en priorité (le panneau vivant)
+      et lance en arrière-plan une lecture par autre carte épinglée, 4 en parallèle maximum, une
+      fois par carte. Un résultat arrivé remplit la carte concernée, ouverte ou non ; changer de
+      sélection repart des lignes déjà lues au lieu d'un écran vide.
+      - **Ce que je vois** : dashtop s'ouvre, chaque carte affiche ses lignes dès la première
+        seconde (celle sous le curseur en premier), et « chargement des logs de X … » ne reste
+        que le temps de la lecture.
+      - **Ce qui casse si ce n'est pas fait** : la grille s'ouvre pleine de « Entrée sur cette
+        carte », et il faut faire défiler toute la grille pour lire quoi que ce soit.
+      - **Ce que j'ai vérifié** : une lecture d'une carte non sélectionnée remplit sa carte et ne
+        touche pas le panneau ouvert ; passer sur cette carte affiche aussitôt les lignes en cache.
+        Le plafond de 4 lectures garde un `journalctl` à la fois, jamais un par frame.
+- [x] Marge d'une case avant et après les lignes de log, carte petite comme carte agrandie : les
+      lignes ne touchent plus la bordure.
+      - **Ce que je vois** : une case libre entre le `│` de la carte et la première colonne de
+        texte, à gauche comme à droite.
+      - **Ce qui casse si ce n'est pas fait** : les logs collent au cadre, le texte se lit mal et
+        déborne sur la carte voisine dans la grille.
+- [x] Ascii art = la première lettre du nom de l'entité, encadrée (`nginx.service` → `N`,
+      `grafana` → `G`, `1password` → `1`). La table de mots-clés (nginx, postgres, docker,
+      grafana, 24 entrées) et son repli engrenage/caisson sont supprimés, ainsi que leur test.
+      - **Ce que je vois** : chaque carte porte sa lettre, deux cartes de même service se
+        reconnaissent à leur nom dans le titre.
+      - **Ce qui casse si ce n'est pas fait** : rien ; c'est une demande, la table restait
+        muette pour 90 % des noms (`geth`, `home-assistant`, `vault`).
+- [x] Critère : 152 tests, fmt + clippy `-D warnings`, snapshots `insta` à jour
 
 ## Différé (v2+)
 

@@ -364,10 +364,11 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
     render_logs(frame, logs, app);
 }
 
-/// Le haut de la carte : ascii art du badge et compteurs cpu/ram/net/io, pids, restarts.
+/// Le haut de la carte : la première lettre du nom en ascii art, et les compteurs
+/// cpu/ram/net/io, pids, restarts.
 fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     let t = &app.theme;
-    let art = badge::badge(&e.name, e.kind);
+    let art = badge::badge(&e.name);
     let points = |slot: usize| -> Vec<f64> {
         app.series
             .get(&e.name)
@@ -462,6 +463,7 @@ fn render_rule(frame: &mut Frame, area: Rect, t: &Theme) {
 /// Logs de la carte, en petit : la sélection lit, les autres gardent les dernières lignes lues.
 fn render_card_logs(frame: &mut Frame, logs: Rect, app: &App, e: &Entity) {
     let t = &app.theme;
+    let logs = inset_x(logs);
     let unit = e.unit.as_str();
     let shown: Vec<Line> = match app.card_logs.get(unit) {
         Some(lines) if !lines.is_empty() => lines
@@ -476,22 +478,31 @@ fn render_card_logs(frame: &mut Frame, logs: Rect, app: &App, e: &Entity) {
                 ))
             })
             .collect(),
-        _ if app.logs_open.as_deref() == Some(unit) => vec![Line::from(Span::styled(
-            app.log_error
-                .clone()
-                .unwrap_or_else(|| format!("chargement des logs de {unit} …")),
-            Style::default().fg(if app.log_error.is_some() {
-                t.bad
-            } else {
-                t.muted
-            }),
-        ))],
+        _ if app.card_log_errors.contains_key(unit) || app.logs_open.as_deref() == Some(unit) => {
+            vec![Line::from(Span::styled(
+                app.card_log_errors
+                    .get(unit)
+                    .cloned()
+                    .or_else(|| app.log_error.clone())
+                    .unwrap_or_else(|| format!("chargement des logs de {unit} …")),
+                Style::default().fg(t.bad),
+            ))]
+        }
         _ => vec![Line::from(Span::styled(
-            "logs : Entrée sur cette carte",
+            format!("chargement des logs de {unit} …"),
             Style::default().fg(t.muted),
         ))],
     };
     frame.render_widget(Paragraph::new(shown), logs);
+}
+
+/// Marge d'une case de chaque côté : les lignes de log ne touchent pas la bordure de la carte.
+fn inset_x(area: Rect) -> Rect {
+    Rect {
+        x: area.x + 1,
+        width: area.width.saturating_sub(2),
+        ..area
+    }
 }
 
 /// Ligne de journal coupée à la largeur du panneau, sans empiéter sur la cellule suivante.
@@ -656,15 +667,12 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
     let hits = app.log_matches().len();
     let total = app.log_lines.len();
     let height = area.height.saturating_sub(2) as usize;
-    let lines: Vec<Line> = match &app.log_error {
-        Some(reason) => vec![Line::from(Span::styled(
-            reason.clone(),
-            Style::default().fg(t.bad),
-        ))],
-        None if app.log_lines.is_empty() => vec![Line::from(Span::styled(
+    let cells: Vec<(String, Style)> = match &app.log_error {
+        Some(reason) => vec![(reason.clone(), Style::default().fg(t.bad))],
+        None if app.log_lines.is_empty() => vec![(
             format!("chargement des logs de {unit} …"),
             Style::default().fg(t.muted),
-        ))],
+        )],
         None => app
             .log_lines
             .iter()
@@ -672,7 +680,7 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
             .take(height)
             .map(|l| {
                 let hit = !needle.is_empty() && l.to_lowercase().contains(&needle);
-                Line::from(Span::styled(
+                (
                     l.clone(),
                     Style::default()
                         .fg(if hit { t.warn } else { t.ink })
@@ -681,7 +689,7 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
                         } else {
                             Modifier::empty()
                         }),
-                ))
+                )
             })
             .collect(),
     };
@@ -697,10 +705,14 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
             }
         ),
     };
-    frame.render_widget(
-        Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(title)),
-        area,
-    );
+    let block = Block::default().borders(Borders::ALL).title(title);
+    let inner = inset_x(block.inner(area));
+    let shown: Vec<Line> = cells
+        .into_iter()
+        .map(|(line, style)| Line::from(Span::styled(trim_line(&line, inner.width), style)))
+        .collect();
+    frame.render_widget(block, area);
+    frame.render_widget(Paragraph::new(shown), inner);
 }
 
 pub const KEYS: [&str; 12] = [
@@ -1352,6 +1364,39 @@ mod tests {
         }
     }
 
+    /// La carte se repère à sa première lettre : plus de table de mots-clés par service.
+    #[test]
+    fn la_carte_porte_la_premiere_lettre_du_nom() {
+        let app = app_epingle(&["nginx.service", "grafana"]);
+        let screen = screen(&app, 120, 40);
+        assert!(screen.contains("| N |"), "{screen}");
+        assert!(screen.contains("| G |"), "{screen}");
+    }
+
+    /// Une case libre entre la bordure et les logs : les lignes ne collent pas au cadre.
+    #[test]
+    fn les_logs_ont_une_case_de_marge() {
+        let mut app = app_epingle(&["nginx.service"]);
+        app.set_logs(
+            "nginx.service",
+            Ok(vec![
+                "Jul 06 19:54:48 hote systemd[1]: Started nginx service".into(),
+            ]),
+        );
+        let rows = rows(&app, 120, 40);
+        let line = rows.iter().find(|r| r.contains("Started nginx")).unwrap();
+        let chars: Vec<char> = line.chars().collect();
+        let border = chars.iter().position(|&c| c == '│').unwrap();
+        assert_eq!(chars[border + 1], ' ', "marge gauche : {line}");
+        let shown: String = chars[border + 2..].iter().collect();
+        assert!(
+            shown.starts_with("Jul 06"),
+            "les logs commencent après la marge : {line}"
+        );
+        let right = chars.iter().rposition(|&c| c == '│').unwrap();
+        assert_eq!(chars[right - 1], ' ', "marge droite : {line}");
+    }
+
     #[test]
     fn le_filtre_saisi_apparait_dans_le_pied() {
         let mut app = App::new();
@@ -1493,14 +1538,15 @@ mod tests {
         for expected in [
             "nginx.service",
             "grafana",
-            "|_  _|",  // ascii art nginx
-            "/  \\__", // ascii art grafana
+            "| N |", // ascii art : la première lettre du service
+            "| G |", // ascii art : la première lettre du container
             "cpu   7.5%",
             "net 5.8Ki/s",
             "io  2.9Ki/s",
             "pids 3",
             "grafana: serving http",
-            "logs : Entrée sur cette carte",
+            // La boucle lit toutes les cartes épinglées : celle qui n'a pas encore lu le dit.
+            "chargement des logs de nginx.service",
         ] {
             assert!(screen.contains(expected), "{expected} : {screen}");
         }

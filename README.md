@@ -121,20 +121,23 @@ l'ouverture suivante démarre dessus. Pas dans `config.toml` : celui-là s'écri
 touche jamais.
 
 ```
-┌ nginx.service ──────────────┐   ____       cpu  12.5%  ram 35.0Mi
-│   |_  _|                    │   |_  _|     net non mesuré  pids 4
-│  _|__|__                    │  _|__|__     io  2.1Ki/s
+┌ nginx.service ──────────────┐   +---+      cpu  12.5%  ram 35.0Mi
+│   | N |                     │   | N |      net non mesuré  pids 4
+│   +---+                     │   +---+      io  2.1Ki/s
 │ cpu  ⣀⣀⣰⣸⣼⣿⣿⣿⣀⣰⣸⣼⣿⣿⣿  │
 │ net  ⣀⣀⣀⣠⣰⣰⣰⣼⣼⣼⣾⣿⣿⣿  │
 │ io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀  │
 │─────────────────────────────│
-│ nginx[8123]: worker process │
+│  nginx[8123]: worker process │
 └─────────────────────────────┘
 ```
 
+L'ascii art d'une carte est la première lettre de son nom (`nginx.service` → `N`, `grafana` → `G`).
+
 Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
-chiffre. La carte sélectionnée est celle dont les logs sont lus (un seul `journalctl` à la fois) ;
-les autres cartes gardent les dernières lignes déjà lues.
+chiffre. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
+premier (4 lectures de journal en parallèle maximum) ; il n'y a pas à passer sur chaque carte. Les
+lignes sont encadrées d'une case de marge de chaque côté.
 
 ## NixOS
 

@@ -80,8 +80,10 @@ pub trait Source: Send + Sync {
 - % CPU = delta : les compteurs (cgroup `usage_usec`, API Docker) sont **cumulatifs**. Le collecteur
   conserve l'échantillon N-1 par entité et calcule
   `Δusage_usec / Δtemps_wall` rapporté au nombre de cœurs. Jamais dans le code de rendu.
-- Logs jamais lus par frame : un subprocess unique par carte sélectionnée, tué quand la carte change
-  (`kill_on_drop`, `JoinHandle::abort` quand la zone se ferme).
+- Logs jamais lus par frame : un subprocess unique pour la carte sélectionnée, tué quand la carte
+  change (`kill_on_drop`, `JoinHandle::abort` quand la zone se ferme). Les autres cartes épinglées
+  sont lues une seule fois en arrière-plan, 4 tâches à la fois : le rendu ne fait que lire ce que
+  le pool a déjà rapporté.
 - Flux `events` Docker : fenêtre finie de 60 s, 20 événements max, filtres `die`/`oom`/`kill`.
   Un container supprimé réapparaît sur sa carte avec son code de sortie.
 
@@ -138,10 +140,10 @@ tokio::main
   d'épinglage. `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre
   tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
   vivent dans le processus, pas dans la config.
-- **Carte** : ascii art reconnaissable (mots-clés de nom, repli engrenage pour un service, caisson
-  pour un container), CPU % + RAM + pids, trois graphes braille (CPU, réseau, écriture disque), zone
-  de logs. La carte sélectionnée est celle que la boucle lit (un seul subprocess, Architecture.md) ;
-  les autres cartes gardent les dernières lignes déjà lues.
+- **Carte** : ascii art = la première lettre du nom encadrée (case 16 de `TODO.md`), CPU % + RAM +
+  pids, trois graphes braille (CPU, réseau, écriture disque), zone de logs avec une case de marge de
+  chaque côté. La carte sélectionnée est celle que la boucle lit en priorité ; les autres cartes
+  épinglées sont lues une fois en arrière-plan (4 à la fois) et gardent leurs lignes.
 - **Série par entité** : `[cpu %, RAM, réseau B/s, écriture B/s]`, anneau de 300 points ; les
   octets/s sont la delta des compteurs cumulatifs sur l'écart entre deux échantillons, 0 tant que la
   source n'a pas de compteur.

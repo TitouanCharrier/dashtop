@@ -25,6 +25,10 @@ pub mod ui;
 pub use app::App;
 pub use config::Config;
 
+/// Lectures de logs menées en parallèle pour peupler les cartes épinglées à l'ouverture :
+/// chaque lecture est un `journalctl`, on n'en lance pas un par carte d'un coup.
+const MAX_LOG_READS: usize = 4;
+
 /// Sources demandées par la config. Une source absente de la machine reste dans la liste :
 /// c'est son `SourceStatus` qui explique à l'écran pourquoi elle n'a rien.
 pub fn sources(cfg: &Config) -> Vec<Box<dyn source::Source>> {
@@ -65,8 +69,11 @@ pub async fn run(
     );
     let mut probe = tokio::spawn(logs::probe());
     // Lecture des logs : une tâche par ouverture de panneau. Le rendu n'attend jamais une lecture.
-    let (log_tx, mut log_rx) = mpsc::channel::<(String, Result<Vec<String>, String>)>(1);
+    let (log_tx, mut log_rx) = mpsc::channel::<(String, Result<Vec<String>, String>)>(8);
     let mut fetching: Option<(String, tokio::task::JoinHandle<()>)> = None;
+    // Lectures d'arrière-plan des autres cartes épinglées, et ce qui a déjà été lu.
+    let mut pool: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    let mut started: std::collections::HashSet<String> = std::collections::HashSet::new();
     // EventStream impl futures::Stream (feature `event-stream` de crossterm).
     let mut keys = EventStream::new();
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -124,17 +131,39 @@ pub async fn run(
             if let Some((_, handle)) = fetching.take() {
                 handle.abort();
             }
-            if let (Some(want), Some(entity)) = (want, app.current().cloned()) {
+            if let (Some(open), Some(entity)) = (want.clone(), app.current().cloned()) {
                 let cfg = cfg.clone();
                 let tx = log_tx.clone();
                 fetching = Some((
-                    want.clone(),
+                    open.clone(),
                     tokio::spawn(async move {
                         let out = logs::fetch(&cfg, &entity).await;
-                        let _ = tx.send((want, out)).await;
+                        let _ = tx.send((open, out)).await;
                     }),
                 ));
             }
+        }
+
+        // Les autres cartes épinglées se lisent en arrière-plan, une fois chacune : la grille est
+        // peuplée dès l'ouverture au lieu d'attendre que chaque carte soit sélectionnée.
+        pool.retain(|handle| !handle.is_finished());
+        for idx in app
+            .rows()
+            .into_iter()
+            .filter(|&i| want.as_deref() != Some(app.entities[i].unit.as_str()))
+        {
+            let entity = app.entities[idx].clone();
+            if pool.len() >= MAX_LOG_READS || started.contains(&entity.unit) {
+                continue;
+            }
+            started.insert(entity.unit.clone());
+            let cfg = cfg.clone();
+            let tx = log_tx.clone();
+            let unit = entity.unit.clone();
+            pool.push(tokio::spawn(async move {
+                let out = logs::fetch(&cfg, &entity).await;
+                let _ = tx.send((unit, out)).await;
+            }));
         }
     }
 

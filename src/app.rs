@@ -46,6 +46,8 @@ pub struct App {
     /// Dernières lignes lues par unité, gardées entre deux sélections : les cartes non
     /// sélectionnées affichent ce qu'elles ont déjà eu, jamais du vide muet.
     pub card_logs: HashMap<String, Vec<String>>,
+    /// Raison d'une lecture ratée, par carte : la carte l'écrit au lieu d'inviter à l'ouvrir.
+    pub card_log_errors: HashMap<String, String>,
     /// Série par entité : [cpu %, octets RAM, réseau octets/s, écriture disque octets/s], anneau
     /// de `SERIES_LEN` points : ce que dessinent le graphe de la sélection et les cartes épinglées.
     pub series: HashMap<String, VecDeque<[f64; 4]>>,
@@ -98,6 +100,7 @@ impl App {
             log_query: String::new(),
             log_search: false,
             card_logs: HashMap::new(),
+            card_log_errors: HashMap::new(),
             series: HashMap::new(),
             counters: HashMap::new(),
             since: None,
@@ -281,20 +284,26 @@ impl App {
         self.sync_logs();
     }
 
-    /// Résultat de la lecture, ignoré si la sélection a changé entre-temps.
+    /// Résultat de la lecture : la carte le garde, qu'elle soit ouverte ou non — c'est ce qui
+    /// peuple toute la grille à l'ouverture. Seule la carte ouverte a ses lignes vivantes.
     pub fn set_logs(&mut self, unit: &str, out: Result<Vec<String>, String>) {
-        if self.logs_open.as_deref() != Some(unit) {
-            return;
-        }
+        let open = self.logs_open.as_deref() == Some(unit);
         match out {
             Ok(lines) => {
                 self.card_logs.insert(unit.to_string(), lines.clone());
+                self.card_log_errors.remove(unit);
+                if !open {
+                    return;
+                }
                 self.log_lines = lines;
                 self.log_error = None;
                 // Un flux plus court que la position courante ne laisse pas une fenêtre vide.
                 self.log_scroll = self.log_scroll.min(self.log_lines.len().saturating_sub(1));
             }
-            Err(reason) => self.log_error = Some(reason),
+            Err(reason) if open => self.log_error = Some(reason),
+            Err(reason) => {
+                self.card_log_errors.insert(unit.to_string(), reason);
+            }
         }
     }
 
@@ -303,8 +312,14 @@ impl App {
     fn sync_logs(&mut self) {
         let unit = self.current().map(|e| e.unit.clone());
         if self.logs_open != unit {
-            self.logs_open = unit;
-            self.log_lines.clear();
+            self.logs_open = unit.clone();
+            // Ce que la carte a déjà lu sert en attendant la lecture fraîche.
+            let cached = unit
+                .as_deref()
+                .and_then(|u| self.card_logs.get(u))
+                .cloned()
+                .unwrap_or_default();
+            self.log_lines = cached;
             self.log_error = None;
             self.log_scroll = 0;
         }
@@ -458,6 +473,30 @@ mod tests {
         app.pinned = names.iter().map(|n| (*n).to_string()).collect();
         app.selected = 0;
         app.sync_logs();
+    }
+
+    #[test]
+    fn une_lecture_hors_selection_peuple_sa_carte() {
+        let mut app = App::new();
+        app.apply(snap(vec![
+            entity(Kind::Service, "a", Status::Running),
+            entity(Kind::Container, "b", Status::Running),
+        ]));
+        pin(&mut app, &["a", "b"]);
+        assert_eq!(app.logs_open.as_deref(), Some("a"));
+        // Le pool d'arrière-plan lit « b » pendant que la grille est sur « a ».
+        app.set_logs("b", Ok(vec!["ligne b".into()]));
+        app.set_logs("b", Err("sources listées dans la config : aucune".into()));
+        assert_eq!(app.card_logs.get("b").unwrap(), &["ligne b"]);
+        assert_eq!(
+            app.card_log_errors.get("b").unwrap(),
+            "sources listées dans la config : aucune"
+        );
+        assert!(app.log_lines.is_empty(), "le panneau ouvert ne change pas");
+        // Passer sur « b » affiche ce qui est déjà lu, sans attendre la lecture fraîche.
+        app.move_selection(1);
+        assert_eq!(app.log_lines, ["ligne b"]);
+        assert!(app.log_error.is_none());
     }
 
     #[test]
