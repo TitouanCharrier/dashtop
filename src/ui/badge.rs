@@ -1,105 +1,387 @@
-//! L'ascii art des cartes : la première lettre du nom, en points braille.
+//! L'ascii art des cartes : la première lettre du nom, dessinée en blocs.
 //!
-//! Dessins repris de `smbraille.tlf` (TOIlet, Sam Hocevar, 2006, licence WTFPL) : une lettre =
-//! 2 rangées de 1 à 3 cellules braille. Une cellule = 2 points sur 3, donc 3 cellules tiennent
-//! 6 points de large dans 3 colonnes de terminal.
+//! Une cellule = un bloc sextant Unicode (`U+2841..=U+2880`, Unicode 13) : 2 points sur 3 dans
+//! une seule colonne de terminal. Quatre cellules = 8 points de large sur 9 de haut, la lettre
+//! occupe 4 colonnes et 3 rangées. Tracés dessinés à la main sur une grille 8×9, dans l'esprit
+//! de `smbraille.tlf` (TOIlet, Sam Hocevar, 2006, licence WTFPL), qui s'arrêtait à 6 points.
 
 /// Table de lettres : le premier caractère alphanumérique du nom décide, jamais le thème.
-const GLYPHS: &[(char, [&str; 2])] = &[
-    ('A', ["⣎⣱", "⠇⠸"]),
-    ('B', ["⣏⡱", "⠧⠜"]),
-    ('C', ["⡎⠑", "⠣⠔"]),
-    ('D', ["⡏⢱", "⠧⠜"]),
-    ('E', ["⣏⡉", "⠧⠤"]),
-    ('F', ["⣏⡉", "⠇ "]),
-    ('G', ["⡎⠑", "⠣⠝"]),
-    ('H', ["⣇⣸", "⠇⠸"]),
-    ('I', ["⡇", "⠇"]),
-    ('J', ["⠈⢹", "⠣⠜"]),
-    ('K', ["⣇⠜", "⠇⠱"]),
-    ('L', ["⡇", "⠧⠤"]),
-    ('M', ["⡷⢾", "⠇⠸"]),
-    ('N', ["⡷⣸", "⠇⠹"]),
-    ('O', ["⡎⢱", "⠣⠜"]),
-    ('P', ["⣏⡱", "⠇ "]),
-    ('Q', ["⡎⢱", "⠣⠪"]),
-    ('R', ["⣏⡱", "⠇⠱"]),
-    ('S', ["⢎⡑", "⠢⠜"]),
-    ('T', ["⢹⠁", "⠸ "]),
-    ('U', ["⡇⢸", "⠣⠜"]),
-    ('V', ["⡇⢸", "⠸⠃"]),
-    ('W', ["⡇⢸", "⠟⠻"]),
-    ('X', ["⢇⡸", "⠇⠸"]),
-    ('Y', ["⢇⢸", " ⠇"]),
-    ('Z', ["⢉⠝", "⠮⠤"]),
-    ('0', ["⣎⣵", "⠫⠜"]),
-    ('1', ["⢺", "⠼⠄"]),
-    ('2', ["⠊⡱", "⠮⠤"]),
-    ('3', ["⢉⡹", "⠤⠜"]),
-    ('4', ["⢇⣸", "⠸"]),
-    ('5', ["⣏⡉", "⠤⠜"]),
-    ('6', ["⣎⡁", "⠣⠜"]),
-    ('7', ["⠉⡹", "⠸"]),
-    ('8', ["⢎⡱", "⠣⠜"]),
-    ('9', ["⢎⣱", "⠠⠜"]),
+/// Une lettre = 3 rangées de cellules ; une rangée = 3 lignes de 8 points, `#` = allumé.
+const GLYPHS: &[(char, [&str; 3])] = &[
+    (
+        'A',
+        [
+            "...##....##..##.##....##",
+            "##....############....##",
+            "##....####....####....##",
+        ],
+    ),
+    (
+        'B',
+        [
+            "#####...##...##.##....##",
+            "##....#######...##...##.",
+            "##....####....#######...",
+        ],
+    ),
+    (
+        'C',
+        [
+            ".#####..##....#.##......",
+            "##......##......##......",
+            "##......##....#..#####..",
+        ],
+    ),
+    (
+        'D',
+        [
+            "#####...##...##.##....##",
+            "##....####....####....##",
+            "##....####...##.#####...",
+        ],
+    ),
+    (
+        'E',
+        [
+            "##########......##......",
+            "##......#####...##......",
+            "##......##......########",
+        ],
+    ),
+    (
+        'F',
+        [
+            "##########......##......",
+            "##......#####...##......",
+            "##......##......##......",
+        ],
+    ),
+    (
+        'G',
+        [
+            ".#####..##....#.##......",
+            "##......##...#####....##",
+            "##....####...##..#####..",
+        ],
+    ),
+    (
+        'H',
+        [
+            "##....####....####....##",
+            "##....############....##",
+            "##....####....####....##",
+        ],
+    ),
+    (
+        'I',
+        [
+            ".#####....##......##....",
+            "..##......##......##....",
+            "..##......##.....#####..",
+        ],
+    ),
+    (
+        'J',
+        [
+            "....####.....##......##.",
+            ".....##......##.##..##..",
+            "##..##..##.##....###....",
+        ],
+    ),
+    (
+        'K',
+        [
+            "##...##.##..##..##.##...",
+            "####....###.....##.##...",
+            "##..##..##...##.##....##",
+        ],
+    ),
+    (
+        'L',
+        [
+            "##......##......##......",
+            "##......##......##......",
+            "##......##......########",
+        ],
+    ),
+    (
+        'M',
+        [
+            "##....#####..#####.##.##",
+            "##.##.####....####....##",
+            "##....####....####....##",
+        ],
+    ),
+    (
+        'N',
+        [
+            "##....#####...#####...##",
+            "##.#..####.#..####..#.##",
+            "##..#.####...#####....##",
+        ],
+    ),
+    (
+        'O',
+        [
+            "..####...##..##.##....##",
+            "##....####....####....##",
+            "##....##.##..##...####..",
+        ],
+    ),
+    (
+        'P',
+        [
+            "#####...##...##.##....##",
+            "##....####...##.#####...",
+            "##......##......##......",
+        ],
+    ),
+    (
+        'Q',
+        [
+            "..####...##..##.##....##",
+            "##....####....####....##",
+            "##.#..##.##.###...##.##.",
+        ],
+    ),
+    (
+        'R',
+        [
+            "#####...##...##.##....##",
+            "##....####...##.#####...",
+            "##.##...##..##..##...##.",
+        ],
+    ),
+    (
+        'S',
+        [
+            ".#####..##....#.##......",
+            "##.......####.......###.",
+            "......###....##..#####..",
+        ],
+    ),
+    (
+        'T',
+        [
+            "########...##......##...",
+            "...##......##......##...",
+            "...##......##......##...",
+        ],
+    ),
+    (
+        'U',
+        [
+            "##....####....####....##",
+            "##....####....####....##",
+            "##....##.##..##...####..",
+        ],
+    ),
+    (
+        'V',
+        [
+            "##....####....####....##",
+            "##....##.##..##..##..##.",
+            "..#..#....#..#.....##...",
+        ],
+    ),
+    (
+        'W',
+        [
+            "##....####....####....##",
+            "##....####.##.####.##.##",
+            ".##..##..##..##...#..#..",
+        ],
+    ),
+    (
+        'X',
+        [
+            "##....####....##.##..##.",
+            "..#..#.....##.....#..#..",
+            ".##..##.##....####....##",
+        ],
+    ),
+    (
+        'Y',
+        [
+            "##....####....##.##..##.",
+            "..#..#.....##......##...",
+            "...##......##......##...",
+        ],
+    ),
+    (
+        'Z',
+        [
+            "########.....###....###.",
+            "...###....###....###....",
+            "###.....##......########",
+        ],
+    ),
+    (
+        '0',
+        [
+            "..####...##..##.##....##",
+            "##...#####.##.#####...##",
+            "##....##.##..##...####..",
+        ],
+    ),
+    (
+        '1',
+        [
+            "...##.....###....##.#...",
+            "...##......##......##...",
+            "...##......##....######.",
+        ],
+    ),
+    (
+        '2',
+        [
+            ".#####..##....##......##",
+            ".....##.....##.....##...",
+            "..##.....##.....########",
+        ],
+    ),
+    (
+        '3',
+        [
+            ".#####..##....#.......##",
+            ".....##..#####.......##.",
+            "......###....##..#####..",
+        ],
+    ),
+    (
+        '4',
+        [
+            "....###....#.##...#..##.",
+            ".#...##.#######.....##..",
+            "....##......##......##..",
+        ],
+    ),
+    (
+        '5',
+        [
+            "#######.##......##......",
+            "##.####.##....##.....##.",
+            "......###....##..#####..",
+        ],
+    ),
+    (
+        '6',
+        [
+            "...####...##.....##.....",
+            "##.####.##....####....##",
+            "##....##.##...##..#####.",
+        ],
+    ),
+    (
+        '7',
+        [
+            "########....###....###..",
+            "..###.....##.....##.....",
+            ".##.....##......##......",
+        ],
+    ),
+    (
+        '8',
+        [
+            ".#####..##....####....##",
+            ".##..##...####...##..##.",
+            "##....####....##.#####..",
+        ],
+    ),
+    (
+        '9',
+        [
+            ".#####..##....####....##",
+            "##....##.######.......##",
+            ".....##.##..##...####...",
+        ],
+    ),
 ];
 
-/// L'art de la carte : 2 rangées de 3 cellules, les lettres étroites sont complétées à droite.
-/// Repli : un point d'interrogation, une lettre hors table (accents, cyrillique) ne s'invente pas.
-pub fn badge(name: &str) -> [String; 2] {
+/// Nom sans lettre ni chiffre, lettre hors table (accents, cyrillique) : un point d'interrogation.
+const UNKNOWN: [&str; 3] = [
+    "..####...##..##.......##",
+    ".....##.....##.....##...",
+    "...................##...",
+];
+
+const CELLS: usize = 4;
+
+/// L'art de la carte : 3 rangées de 4 cellules, 8 points de large sur 9 de haut.
+pub fn badge(name: &str) -> [String; 3] {
     let letter = name
         .chars()
         .find(|c| c.is_alphanumeric())
         .unwrap_or('?')
         .to_ascii_uppercase();
-    match GLYPHS.iter().find(|(l, _)| *l == letter) {
-        Some((_, rows)) => [pad(rows[0]), pad(rows[1])],
-        None => ["?".to_string(), String::new()],
-    }
+    let rows = match GLYPHS.iter().find(|(l, _)| *l == letter) {
+        Some((_, rows)) => *rows,
+        None => UNKNOWN,
+    };
+    rows.map(|row| (0..CELLS).map(|cell| sextant(row, cell)).collect())
 }
 
-/// Une rangée ramenée à 3 cellules, complétée d'espaces à droite.
-fn pad(row: &str) -> String {
-    let mut out: String = row.chars().take(3).collect();
-    while out.chars().count() < 3 {
-        out.push(' ');
+/// Les six points d'une cellule, dans l'ordre des blocs sextant : bit 0 en bas à gauche,
+/// bit 5 en haut à droite, d'où `(2 - ligne) × 2 + colonne`. `U+2800` est le vide, le bloc
+/// sextant plein est `U+2880` : les six points allumés valent donc `0x2800 + 64`.
+fn sextant(row: &str, cell: usize) -> char {
+    let mut bits = 0u8;
+    for (line, column) in [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)] {
+        if row.as_bytes().get(line * 8 + cell * 2 + column) == Some(&b'#') {
+            bits |= 1 << ((2 - line) * 2 + column);
+        }
     }
-    out
+    char::from_u32(0x2800 + u32::from(bits) + 1).unwrap_or(' ')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// L'art est complété à 3 cellules ; ce qui compte est ce qui est dessiné.
-    fn art(name: &str) -> [String; 2] {
-        let rows = badge(name);
-        [
-            rows[0].trim_end().to_string(),
-            rows[1].trim_end().to_string(),
-        ]
-    }
-
     #[test]
     fn la_lettre_vient_du_nom() {
-        assert_eq!(art("nginx.service"), ["⡷⣸", "⠇⠹"]);
-        assert_eq!(art("grafana"), ["⡎⠑", "⠣⠝"]);
-        assert_eq!(art("1password"), ["⢺", "⠼⠄"]);
-        assert_eq!(art("_private"), ["⣏⡱", "⠇"]);
+        assert_eq!(badge("nginx.service"), ["⡀⠆⠁⡀", "⡀⠩⠂⡀", "⡀⠁⠙⡀"]);
+        assert_eq!(badge("grafana"), ["⠰⠱⠱⠅", "⡀⠁⠉⠐", "⠿⠄⠌⠵"]);
+        assert_eq!(badge("1password"), ["⠃⠮⠖⠁", "⠁⠫⠖⠁", "⠃⠬⠘⠂"]);
+        assert_eq!(badge("_private"), ["⡀⠱⠙⠈", "⡀⠄⠊⠵", "⡀⠁⠁⠁"]);
     }
 
     #[test]
     fn une_lettre_hors_table_saffiche_comme_telle() {
-        assert_eq!(badge("Éole"), ["?", ""]);
-        assert_eq!(badge("..."), ["?", ""]);
+        assert_eq!(badge("Éole"), badge("..."));
+        assert_eq!(badge("Éole"), ["⠉⠵⠹⠈", "⠁⠃⠮⠑", "⠁⠃⠂⠁"]);
     }
 
     #[test]
-    fn chaque_rangee_tient_sur_trois_cellules() {
+    fn une_lettre_tient_quatre_cellules_sur_trois_rangees() {
         for (letter, _) in GLYPHS {
-            for line in badge(&letter.to_string()).iter() {
-                assert_eq!(line.chars().count(), 3, "{letter} : {line}");
+            let art = badge(&letter.to_string());
+            assert_eq!(art.len(), 3, "{letter}");
+            for line in &art {
+                assert_eq!(line.chars().count(), CELLS, "{letter} : {line}");
             }
+        }
+    }
+
+    /// La table est de la place de grille : un tracé mal recopié se voit ici.
+    #[test]
+    fn chaque_trace_est_une_grille_de_24_points() {
+        let mut tracés: Vec<(char, &str)> = Vec::new();
+        for (letter, rows) in GLYPHS {
+            for row in rows {
+                tracés.push((*letter, *row));
+            }
+        }
+        for row in UNKNOWN {
+            tracés.push(('?', row));
+        }
+        assert_eq!(tracés.len(), 36 * 3 + 3);
+        for (letter, row) in tracés {
+            assert_eq!(row.chars().count(), 24, "{letter} : {row}");
+            assert!(
+                row.chars().all(|c| c == '#' || c == '.'),
+                "{letter} : {row}"
+            );
         }
     }
 }

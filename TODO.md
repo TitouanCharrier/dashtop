@@ -219,19 +219,18 @@ Trois corrections demandées après usage, sur la carte elle-même :
         texte, à gauche comme à droite.
       - **Ce qui casse si ce n'est pas fait** : les logs collent au cadre, le texte se lit mal et
         déborne sur la carte voisine dans la grille.
-- [x] Ascii art = la première lettre du nom de l'entité en points braille, 3 cellules de large sur
-      2 (`nginx.service` → `⡷⣸`, `grafana` → `⡎⠑`, `1password` → `⢺`), dessin repris de
-      `smbraille.tlf` (TOIlet, Sam Hocevar, 2006, licence WTFPL). La table de mots-clés (nginx,
-      postgres, docker, grafana, 24 entrées) et son repli engrenage/caisson sont supprimés, ainsi
-      que leur test. Une lettre hors table (accents, cyrillique) affiche `?`.
-      - **Ce que je vois** : une lettre de 6 points de large dans 3 colonnes de terminal sur
-        2 rangées ; la carte garde sa hauteur et les compteurs récupèrent 9 colonnes.
+- [x] Ascii art = la première lettre du nom de l'entité en blocs, 4 cellules de large sur 3 rangées,
+      soit 8 points de large sur 9 de haut (`nginx.service` → `⡀⠆⠁⡀`, `grafana` → `⠰⠱⠱⠅`,
+      `1password` → `⠃⠮⠖⠁`), tracés à la main sur une grille 8×9 dans l'esprit de `smbraille.tlf`
+      (TOIlet, Sam Hocevar, 2006, licence WTFPL), qui s'arrêtait à 6 points de haut. La table de
+      mots-clés (nginx, postgres, docker, grafana, 24 entrées) et son repli engrenage/caisson sont
+      supprimés, ainsi que leur test. Une lettre hors table (accents, cyrillique) affiche `?`.
+      - **Ce que je vois** : une lettre de 8 points sur 9 dans 4 colonnes de terminal sur 3 rangées,
+        la tête de carte faisant exactement ces 3 rangées ; les compteurs gardent les colonnes
+        restantes, la hauteur de la carte ne change pas.
       - **Ce qui casse si ce n'est pas fait** : rien ; la table restait muette pour 90 % des noms
         (`geth`, `home-assistant`, `vault`).
-      - **Ce que je n'ai pas trouvé** : un jeu de lettres braille 3 rangées de haut. `smbraille`
-        est le seul jeu publié en 1 à 3 cellules ; 3 rangées de cellules = 9 points de haut, et
-        aucune fonte de ce gabarit n'existe — il faudrait dessiner les 36 lettres à la main.
-- [x] Critère : 153 tests, fmt + clippy `-D warnings`, snapshots `insta` à jour
+- [x] Critère : 154 tests, fmt + clippy `-D warnings`, snapshots `insta` à jour
 
 ## Différé (v2+)
 

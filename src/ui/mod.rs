@@ -364,7 +364,7 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
     render_logs(frame, logs, app);
 }
 
-/// Le haut de la carte : la première lettre du nom en points braille, et les compteurs
+/// Le haut de la carte : la première lettre du nom en blocs, et les compteurs
 /// cpu/ram/net/io, pids, restarts.
 fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     let t = &app.theme;
@@ -377,8 +377,8 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     };
     let rate = |slot: usize| fmt_bytes(points(slot).last().copied().unwrap_or(0.0) as u64);
 
-    // L'art en points ne joue que si la carte est assez large : sinon les compteurs prennent tout.
-    let badge_w = if head.width >= 24 { 4 } else { 0 };
+    // L'art en blocs ne joue que si la carte est assez large : sinon les compteurs prennent tout.
+    let badge_w = if head.width >= 24 { 5 } else { 0 };
     let [art_area, stats_area] =
         Layout::horizontal([Constraint::Length(badge_w), Constraint::Min(1)]).areas(head);
     frame.render_widget(
@@ -1369,8 +1369,8 @@ mod tests {
     fn la_carte_porte_la_premiere_lettre_du_nom() {
         let app = app_epingle(&["nginx.service", "grafana"]);
         let screen = screen(&app, 120, 40);
-        assert!(screen.contains("⡷⣸"), "{screen}");
-        assert!(screen.contains("⡎⠑"), "{screen}");
+        assert!(screen.contains("⡀⠆⠁⡀"), "{screen}");
+        assert!(screen.contains("⠰⠱⠱⠅"), "{screen}");
     }
 
     /// Une case libre entre la bordure et les logs : les lignes ne collent pas au cadre.
@@ -1538,8 +1538,8 @@ mod tests {
         for expected in [
             "nginx.service",
             "grafana",
-            "⡷⣸", // points braille : la première lettre du service
-            "⡎⠑", // points braille : la première lettre du container
+            "⡀⠆⠁⡀", // blocs : la première lettre du service
+            "⠰⠱⠱⠅", // blocs : la première lettre du container
             "cpu   7.5%",
             "net 5.8Ki/s",
             "io  2.9Ki/s",
