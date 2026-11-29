@@ -1,5 +1,5 @@
-//! Graphe en aire braille, le modèle de btop : un échantillon par sous-colonne, la série remplit
-//! le graphe par la droite (la droite = le présent), la colonne est pleine du bas jusqu'au niveau.
+//! Graphe en aire braille, le modèle de btop : la série est étalée sur toute la largeur du panneau
+//! (plateaux quand elle est courte), la colonne est pleine du bas jusqu'au niveau.
 //!
 //! Pas de crate de sparkline : une grille de bits et le dégradé du thème.
 
@@ -16,8 +16,8 @@ const DOTS: [[u16; 4]; 2] = [
 ];
 
 /// `width` cellules par `height` lignes de texte : la série tient exactement dans le panneau.
-/// Une cellule porte deux colonnes. Le graphe est rempli par la droite : pas de colonne vide à
-/// droite de la série, et chaque colonne part de la ligne de base, sans point suspendu.
+/// Une cellule porte deux colonnes. Toute colonne est dessinée, sans trou dans le panneau, et
+/// part de la ligne de base : jamais un point avec du vide sous lui.
 pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(String, Vec<Color>)> {
     let levels = height * 4;
     if width == 0 || levels == 0 || points.is_empty() {
@@ -26,11 +26,12 @@ pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(Stri
     let cols = width * 2;
     let max = points.iter().fold(0.0f64, |a, &b| a.max(b)).max(1.0);
     let series = &points[points.len().saturating_sub(cols)..];
-    let off = cols - series.len();
     let mut grid = vec![vec![0u16; width]; height];
     let mut colmax = vec![0.0f64; cols];
-    for (i, &p) in series.iter().enumerate() {
-        let x = off + i;
+    for x in 0..cols {
+        // Chaque colonne de l'écran reçoit un échantillon : la série courte s'étale en plateaux,
+        // la série longue tient 1 pour 1 sur les dernières colonnes.
+        let p = series[x * series.len() / cols];
         colmax[x] = p;
         let level = ((p / max * levels as f64).floor() as usize).min(levels - 1);
         // L'aire est remplie : tous les points sous le niveau sont allumés, comme dans btop.
@@ -149,17 +150,16 @@ mod tests {
         assert!(bars(&[1.0], 0, 1, &t()).is_empty());
     }
 
-    /// Une série plus courte que le graphe remplit par la droite, comme dans btop : le dernier
-    /// échantillon touche le bord droit, les colonnes vides sont à gauche.
+    /// Une série plus courte que le graphe s'étale sur toute la largeur : aucune colonne vide.
     #[test]
-    fn une_serie_courte_remplit_le_graphe_par_la_droite() {
+    fn une_serie_courte_remplit_tout_le_graphe() {
         let rows = bars(&[0.5, 1.0], 3, 1, &t());
         let cells: Vec<u32> = rows[0].0.chars().map(|c| c as u32).collect();
-        assert_eq!(cells[0], 0x2800, "gauche du graphe : vide");
+        assert_eq!(cells[0], 0x2800 + 0xFC, "gauche : plateaux de 0,5");
         assert_eq!(
             cells[2],
-            0x2800 + 0xFE,
-            "droite : 0,5 puis 1,0 collés au bord : {cells:?}"
+            0x2800 + 0xFF,
+            "droite : plateaux de 1,0 : {cells:?}"
         );
     }
 

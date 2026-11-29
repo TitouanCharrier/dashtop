@@ -1395,7 +1395,7 @@ mod tests {
         assert_eq!(chars[right - 1], ' ', "marge droite : {line}");
     }
 
-    /// Une case de marge de chaque cété des graphes : les labels ne collent pas au cadre.
+    /// Une case de marge de chaque côté des graphes : les labels ne collent pas au cadre.
     #[test]
     fn les_graphes_ont_une_case_de_marge() {
         let app = app_epingle(&["nginx.service"]);
