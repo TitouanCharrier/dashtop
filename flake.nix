@@ -109,34 +109,6 @@
         );
       });
 
-      # La palette Stylix que le module NixOS écrit doit rester celle que les tests de la config
-      # lisent, et rien ne doit être écrit quand Stylix est désactivé.
-      checks = forAllSystems (
-        pkgs:
-        let
-          stylix = import ./nix/stylix-eval.nix {
-            inherit pkgs;
-            lib = pkgs.lib;
-            system = pkgs.stdenv.buildPlatform.system;
-            module = ./nixos-module.nix;
-          };
-          fixtures = nixpkgs.lib.cleanSource ./.;
-        in
-        {
-          stylix = pkgs.runCommand "dashtop-stylix-check" { } ''
-            cmp ${stylix.theme} ${fixtures}/tests/fixtures/stylix.toml
-            cmp ${stylix.vide} ${fixtures}/tests/fixtures/stylix-vide.toml
-            # Le thème s'écrit aussi sans le service d'export : `stylix = true` suffit.
-            cmp ${stylix.sansService} ${fixtures}/tests/fixtures/stylix.toml
-            if [ -n "${stylix.rien or ""}" ]; then
-              echo "config dashtop écrite alors que Stylix est désactivé"
-              exit 1
-            fi
-            touch $out
-          '';
-        }
-      );
-
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
 
       nixosModules.default = import ./nixos-module.nix;

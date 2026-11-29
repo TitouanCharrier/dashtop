@@ -34,12 +34,7 @@ L'app n'est pas dans les paquets : elle se lance depuis le dépôt.
 nix develop          # puis : cargo run, cargo run -- --json, cargo nextest run
 nix build .#dashtop  # ./result/bin/dashtop ; .#packages.x86_64-linux.dashtop-musl = binaire statique
 just run             # cargo run
-just stylix nord     # palette Stylix (base16) sans NixOS, et dashtop la lit
 ```
-
-`just stylix <schéma>` accepte un nom de schéma `pkgs.base16-schemes` (`gruvbox-dark-hard`,
-`catppuccin-mocha`…) ou un chemin vers un `.yaml` de palette ; il écrit
-`target/dashtop-stylix.toml`, la même config que le module NixOS écrirait dans `/etc/dashtop`.
 
 ## Groupes et privilèges
 
@@ -209,10 +204,6 @@ binaire dans `environment.systemPackages` dès que `enable` ou `stylix` est vrai
 - Après `nix run .#switch-to-configuration switch` (ou `nixos-rebuild switch`), `cat
   /etc/dashtop/config.toml` montre la palette injectée. `t` affiche le thème courant, le nom
   affiché est `stylix`.
-- `nix build .#checks.x86_64-linux.stylix` compare le fichier que le module produit aux fixtures
-  lues par les tests de la config (`cmp`, + « Stylix désactivé : rien écrit »).
-- Pas de NixOS sous la main ? `just stylix gruvbox-dark-hard` écrit la même palette dans
-  `target/dashtop-stylix.toml` et lance le TUI avec : le thème stylix se voit depuis l'arbre.
 
 ## Export JSON
 

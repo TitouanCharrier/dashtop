@@ -24,11 +24,3 @@ fmt-nix:
 # L'app n'est pas packagée : elle se lance depuis l'arbre (devshells : `nix develop`).
 run:
 	cargo run
-
-# Thème stylix sans NixOS : palette base16 de pkgs.base16-schemes -> config, et dashtop la lit.
-# `just stylix`, `just stylix gruvbox-dark-hard`, `just stylix /chemin/palette.yaml`.
-stylix scheme="nord":
-	mkdir -p target
-	SCHEME={{scheme}} nix eval --raw --file nix/stylix-theme.nix > target/dashtop-stylix.toml
-	cat target/dashtop-stylix.toml
-	cargo run -- --config target/dashtop-stylix.toml

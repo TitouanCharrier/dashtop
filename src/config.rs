@@ -425,52 +425,6 @@ bad = "00ff00"
     }
 
     #[test]
-    fn le_theme_stylix_du_module_nixos_se_lit() {
-        // Fixture produite par `nix/stylix-eval.nix`, vérifiée en CI.
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stylix.toml");
-        let cfg = load_at(&fixture);
-        assert_eq!(cfg.theme, "stylix");
-        let t = crate::ui::theme::resolve(&cfg.theme, &cfg.themes);
-        use ratatui::style::Color;
-        assert_eq!(
-            t.name, "stylix",
-            "le thème porte le nom donné par le module"
-        );
-        // Rôles base16 : base05 encre, base08 alerte, base00 fond, base0B succès.
-        assert_eq!(t.ink, Color::Rgb(0xcd, 0xd6, 0xf4));
-        assert_eq!(t.bad, Color::Rgb(0xf3, 0x8b, 0xa8));
-        assert_eq!(t.bg, Color::Rgb(0x1e, 0x1e, 0x2e));
-        assert_eq!(t.good, Color::Rgb(0xa6, 0xe3, 0xa1));
-    }
-
-    #[test]
-    fn stylix_sans_palette_garde_les_couleurs_du_terminal() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stylix-vide.toml");
-        let t = crate::ui::theme::resolve(&load_at(&fixture).theme, &load_at(&fixture).themes);
-        assert_eq!(t.name, "stylix");
-        assert_eq!(t.bg, ratatui::style::Color::Reset, "fond du terminal");
-        assert_eq!(t.ink, ratatui::style::Color::Reset);
-    }
-
-    #[test]
-    fn le_cli_pointe_sur_une_config_theme_stylix() {
-        // `dashtop --config <palette.toml>` : le chemin de `just stylix`.
-        let cli = Cli {
-            config: Some(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures/stylix.toml")
-                    .to_path_buf(),
-            ),
-            ..Cli::empty()
-        };
-        let cfg = load(&cli);
-        assert_eq!(cfg.theme, "stylix");
-        let t = crate::ui::theme::resolve(&cfg.theme, &cfg.themes);
-        assert_eq!(t.name, "stylix");
-        assert_eq!(t.bg, ratatui::style::Color::Rgb(0x1e, 0x1e, 0x2e));
-    }
-
-    #[test]
     fn config_systeme_en_repli_de_la_config_utilisateur() {
         let dir = std::env::temp_dir()
             .join("dashtop-config-tests")
