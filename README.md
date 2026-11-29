@@ -121,18 +121,21 @@ l'ouverture suivante démarre dessus. Pas dans `config.toml` : celui-là s'écri
 touche jamais.
 
 ```
-┌ nginx.service ──────────────┐   +---+      cpu  12.5%  ram 35.0Mi
-│   | N |                     │   | N |      net non mesuré  pids 4
-│   +---+                     │   +---+      io  2.1Ki/s
-│ cpu  ⣀⣀⣰⣸⣼⣿⣿⣿⣀⣰⣸⣼⣿⣿⣿  │
-│ net  ⣀⣀⣀⣠⣰⣰⣰⣼⣼⣼⣾⣿⣿⣿  │
-│ io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀  │
+┌ nginx.service ──────────────┐
+│⡷⣸  cpu  12.5%  ram 35.0Mi   │
+│⠇⠹  net non mesuré  pids 4   │
+│    io  2.1Ki/s              │
+│ cpu  ⣀⣀⣰⣸⣼⣿⣿⣿⣀⣰⣸⣼⣿⣿⣿    │
+│ net  ⣀⣀⣀⣠⣰⣰⣰⣼⣼⣼⣾⣿⣿⣿    │
+│ io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀    │
 │─────────────────────────────│
 │  nginx[8123]: worker process │
 └─────────────────────────────┘
 ```
 
-L'ascii art d'une carte est la première lettre de son nom (`nginx.service` → `N`, `grafana` → `G`).
+L'ascii art d'une carte est sa première lettre en points braille, 3 cellules sur 2 (`nginx.service`
+→ `⡷⣸`, `grafana` → `⡎⠑`) : dessins de `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL), 36 glyphes,
+aucune table de mots-clés à tenir.
 
 Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
 chiffre. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en

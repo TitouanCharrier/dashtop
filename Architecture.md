@@ -140,10 +140,11 @@ tokio::main
   d'épinglage. `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre
   tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
   vivent dans le processus, pas dans la config.
-- **Carte** : ascii art = la première lettre du nom encadrée (case 16 de `TODO.md`), CPU % + RAM +
-  pids, trois graphes braille (CPU, réseau, écriture disque), zone de logs avec une case de marge de
-  chaque côté. La carte sélectionnée est celle que la boucle lit en priorité ; les autres cartes
-  épinglées sont lues une fois en arrière-plan (4 à la fois) et gardent leurs lignes.
+- **Carte** : ascii art = la première lettre du nom en points braille, 3 cellules sur 2 (dessins de
+  `smbraille.tlf`, TOIlet, Sam Hocevar, WTFPL — case 16 de `TODO.md`), CPU % + RAM + pids, trois
+  graphes braille (CPU, réseau, écriture disque), zone de logs avec une case de marge de chaque côté.
+  La carte sélectionnée est celle que la boucle lit en priorité ; les autres cartes épinglées sont
+  lues une fois en arrière-plan (4 à la fois) et gardent leurs lignes.
 - **Série par entité** : `[cpu %, RAM, réseau B/s, écriture B/s]`, anneau de 300 points ; les
   octets/s sont la delta des compteurs cumulatifs sur l'écart entre deux échantillons, 0 tant que la
   source n'a pas de compteur.

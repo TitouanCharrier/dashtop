@@ -88,9 +88,9 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 - [x] Écran d'accueil (`h`, écran de départ) : les cartes épinglées en deux colonnes, dans l'ordre
       d'épinglage ; `d` vide l'accueil ; une entité épinglée qui part laisse sa carte partir — `h` et la
       liste retirés au bloc 10, l'accueil est devenu le seul écran
-- [x] Carte : ascii art = la première lettre du nom encadrée (case 16, remplace la table de
-      mots-clés nginx/postgres/docker…), CPU %, RAM, pids, trois graphes braille (CPU, réseau,
-      écriture disque), zone de logs
+- [x] Carte : ascii art = la première lettre du nom en points braille, 3 cellules sur 2 (case 16,
+      remplace la table de mots-clés nginx/postgres/docker…), CPU %, RAM, pids, trois graphes
+      braille (CPU, réseau, écriture disque), zone de logs
 - [x] Compteurs réseau et écriture disque par entité (`io.stat`, `/proc/<pid>/io`, `networks` et `blkio`
       de l'API) : les octets/s sont la delta entre deux échantillons, `non mesuré` quand la source n'a
       pas le compteur (le réseau n'existe pas par service)
@@ -219,14 +219,19 @@ Trois corrections demandées après usage, sur la carte elle-même :
         texte, à gauche comme à droite.
       - **Ce qui casse si ce n'est pas fait** : les logs collent au cadre, le texte se lit mal et
         déborne sur la carte voisine dans la grille.
-- [x] Ascii art = la première lettre du nom de l'entité, encadrée (`nginx.service` → `N`,
-      `grafana` → `G`, `1password` → `1`). La table de mots-clés (nginx, postgres, docker,
-      grafana, 24 entrées) et son repli engrenage/caisson sont supprimés, ainsi que leur test.
-      - **Ce que je vois** : chaque carte porte sa lettre, deux cartes de même service se
-        reconnaissent à leur nom dans le titre.
-      - **Ce qui casse si ce n'est pas fait** : rien ; c'est une demande, la table restait
-        muette pour 90 % des noms (`geth`, `home-assistant`, `vault`).
-- [x] Critère : 152 tests, fmt + clippy `-D warnings`, snapshots `insta` à jour
+- [x] Ascii art = la première lettre du nom de l'entité en points braille, 3 cellules de large sur
+      2 (`nginx.service` → `⡷⣸`, `grafana` → `⡎⠑`, `1password` → `⢺`), dessin repris de
+      `smbraille.tlf` (TOIlet, Sam Hocevar, 2006, licence WTFPL). La table de mots-clés (nginx,
+      postgres, docker, grafana, 24 entrées) et son repli engrenage/caisson sont supprimés, ainsi
+      que leur test. Une lettre hors table (accents, cyrillique) affiche `?`.
+      - **Ce que je vois** : une lettre de 6 points de large dans 3 colonnes de terminal sur
+        2 rangées ; la carte garde sa hauteur et les compteurs récupèrent 9 colonnes.
+      - **Ce qui casse si ce n'est pas fait** : rien ; la table restait muette pour 90 % des noms
+        (`geth`, `home-assistant`, `vault`).
+      - **Ce que je n'ai pas trouvé** : un jeu de lettres braille 3 rangées de haut. `smbraille`
+        est le seul jeu publié en 1 à 3 cellules ; 3 rangées de cellules = 9 points de haut, et
+        aucune fonte de ce gabarit n'existe — il faudrait dessiner les 36 lettres à la main.
+- [x] Critère : 153 tests, fmt + clippy `-D warnings`, snapshots `insta` à jour
 
 ## Différé (v2+)
 
