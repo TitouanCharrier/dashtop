@@ -67,14 +67,20 @@ pub async fn run(
     let mut rates = CpuRates::new(n_cpu);
     let (mut system, hostname) = host::init();
 
+    // Premier échantillon sans attendre l'interval : les cartes épinglées se peuplent dès le
+    // démarrage, pas une intervalle plus tard.
+    let mut first = true;
     loop {
         // Un tick à la demande (`r` dans l'UI) éveille le collecteur avant l'interval.
-        tokio::select! {
-            _ = tokio::time::sleep(interval) => {}
-            _ = tick.recv() => {
-                while tick.try_recv().is_ok() {}
+        if !first {
+            tokio::select! {
+                _ = tokio::time::sleep(interval) => {}
+                _ = tick.recv() => {
+                    while tick.try_recv().is_ok() {}
+                }
             }
         }
+        first = false;
         // `shortcut: la collecte d'une source est séquentielle (inspect + stats par container)
         // ; ~300 containers déborderont le timeout, à paralleliser si ce parc existe`.
         // Échantillonnage concourant : une source lente ne bloque pas les autres.
@@ -124,7 +130,6 @@ pub async fn run(
             tracing::info!("canal de l'UI fermé, collecteur arrêté");
             return;
         }
-        tokio::time::sleep(interval).await;
     }
 }
 
@@ -377,6 +382,28 @@ mod tests {
             snap.entities[0].name, "s49.service",
             "tri par CPU, le haut du parc"
         );
+        handle.abort();
+    }
+
+    /// L'ouverture rend les cartes épinglées sans attendre une intervalle : le premier échantillon
+    /// part tout de suite, et `interval = 30 s` ne doit pas être un délai de première peinture.
+    #[tokio::test]
+    async fn le_premier_echantillon_nattend_pas_linterval() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let (_, tick_rx) = mpsc::channel(1);
+        let handle = tokio::spawn(run(
+            vec![Box::new(Many(1)) as Box<dyn Source>],
+            Duration::from_secs(30),
+            SortKey::Cpu,
+            40,
+            tx,
+            tick_rx,
+        ));
+        let snap = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("aucun échantillon avant l'interval de 30 s")
+            .expect("un snapshot");
+        assert_eq!(snap.entities.len(), 1);
         handle.abort();
     }
 

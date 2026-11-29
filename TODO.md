@@ -148,6 +148,15 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
       jamais de panique
 - [x] Critère : 148 tests, fmt + clippy `-D warnings` ; écriture et relecture vérifiées à la main sur
       le vrai fichier (ordre de 2 puis 3, suppression, écriture vide après `d`)
+- [x] L'ouverture se peuple **tout de suite** : le collecteur ne dort plus une intervalle avant son
+      premier échantillon, et la sonde `journalctl` ne bloque plus le premier rendu (la ligne
+      « journal : en cours » devient son résultat)
+      - **Ce que je vois** : les cartes épinglées sont dessinées avec leurs chiffres dès le premier
+        œil, pas ~1 s après.
+      - **Ce que j'ai vérifié** : `dashtop --json` passe de 1,005 s à 0,003 s sur la même machine,
+        avant/après ; test `le_premier_echantillon_nattend_pas_linterval` (interval de 30 s, snapshot
+        exigé en moins de 2 s). 149 tests.
+      - **Ce que je n'ai pas pu vérifier** : le rendu à l'œil sur un vrai terminal.
 
 ## Différé (v2+)
 

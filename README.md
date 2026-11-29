@@ -217,6 +217,9 @@ de chaque source absente). `dashtop` n'ouvre pas de terminal dans ce mode.
 ## Limites connues
 
 - **Lecture seule** : dashtop ne démarre et n'arrête rien.
+- **Ouverture** : le premier échantillon est collecté sans attendre l'interval, et la sonde
+  `journalctl` ne bloque pas le premier rendu — les cartes épinglées se peuplent dès le premier
+  échantillon. Le CPU % d'une entité reste `0.0` jusqu'au second.
 - CPU % = delta de compteurs cumulatifs entre deux échantillons ; le premier tick d'une entité
   affiche 0.0, c'est normal.
 - Collecte séquentielle par source : au-delà de ~300 containers, le timeout de 900 ms du tick

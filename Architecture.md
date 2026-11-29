@@ -210,7 +210,7 @@ Règle : **la raison est lisible à l'écran**, pas enfouie dans un fichier de l
 ```
 src/main.rs        args (clap), hook de panic, init/restauration terminal, run loop
 src/app.rs         App : Vec<Entity>, cartes épinglées, sélection, filtre, anneaux de séries, thème
-src/collector.rs   tick, fan-out, timeout, deltas, tri/limite -> Snapshot
+src/collector.rs   tick, fan-out, timeout, deltas, tri/limite -> Snapshot (premier échantillon immédiat)
 src/cgroup.rs      walker cgroup v2 + repli /proc
 src/host.rs        sysinfo : load, CPU par cœur, RAM, swap, disque, uptime + CPU/RAM de dashtop (/proc/self)
 src/layout.rs      les cartes épinglées et leur ordre, dans $XDG_STATE_HOME/dashtop/layout.toml

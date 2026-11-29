@@ -57,7 +57,13 @@ pub async fn run(
     execute!(io::stdout(), crossterm::terminal::EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
 
-    let mut app = App::start(cfg, logs::probe().await);
+    // La sonde de journal lance `journalctl` : elle n'attend pas le premier rendu, l'écran démarre
+    // pendant qu'elle tourne et la ligne se met à jour à son retour.
+    let mut app = App::start(
+        cfg,
+        source::SourceStatus::Unavailable("journal : en cours".into()),
+    );
+    let mut probe = tokio::spawn(logs::probe());
     // Lecture des logs : une tâche par ouverture de panneau. Le rendu n'attend jamais une lecture.
     let (log_tx, mut log_rx) = mpsc::channel::<(String, Result<Vec<String>, String>)>(1);
     let mut fetching: Option<(String, tokio::task::JoinHandle<()>)> = None;
@@ -96,6 +102,10 @@ pub async fn run(
                 if let Some((unit, out)) = read {
                     app.set_logs(&unit, out);
                 }
+            },
+            probed = &mut probe => match probed {
+                Ok(status) => app.logs = status,
+                Err(e) => app.logs = source::SourceStatus::Unavailable(format!("journal : {e}")),
             },
             _ = sigint.recv() => app.running = false,
             _ = sigterm.recv() => app.running = false,
