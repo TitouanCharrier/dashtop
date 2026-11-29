@@ -553,7 +553,7 @@ fn la_recherche_epingle_puis_la_carte_affiche_les_logs() {
     let carte = screen(&app, 120, 40);
     for expected in [
         "grafana",
-        "⠰⠱⠱⠅",
+        "▄▀▀▀▀",
         "cpu   4.0%",
         "net",
         "io",

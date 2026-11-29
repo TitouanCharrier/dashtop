@@ -318,11 +318,11 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
     let card = card_block(e, t, selected);
     let inner = card.inner(area);
     frame.render_widget(card, area);
-    if inner.height < 5 || inner.width < 14 {
+    if inner.height < 6 || inner.width < 14 {
         return;
     }
     let [head, graphs, rule, logs] = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(4),
         Constraint::Length(3),
         Constraint::Length(1),
         Constraint::Min(1),
@@ -347,11 +347,11 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
     let card = card_block(e, t, true);
     let inner = card.inner(area);
     frame.render_widget(card, area);
-    if inner.height < 9 || inner.width < 14 {
+    if inner.height < 10 || inner.width < 14 {
         return;
     }
     let [head, graphs, rule, logs] = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(4),
         Constraint::Length(6),
         Constraint::Length(1),
         Constraint::Min(3),
@@ -364,7 +364,7 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
     render_logs(frame, logs, app);
 }
 
-/// Le haut de la carte : la première lettre du nom en blocs, et les compteurs
+/// Le haut de la carte : la première lettre du nom en demi-blocs, et les compteurs
 /// cpu/ram/net/io, pids, restarts.
 fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     let t = &app.theme;
@@ -377,23 +377,19 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     };
     let rate = |slot: usize| fmt_bytes(points(slot).last().copied().unwrap_or(0.0) as u64);
 
-    // L'art en blocs ne joue que si la carte est assez large : sinon les compteurs prennent tout.
-    let badge_w = if head.width >= 24 { 5 } else { 0 };
+    // L'art en demi-blocs ne joue que si la carte est assez large : sinon les compteurs prennent
+    // tout. La lettre garde une case de marge à sa gauche et une au-dessus d'elle.
+    let badge_w = if head.width >= 24 { 7 } else { 0 };
     let [art_area, stats_area] =
         Layout::horizontal([Constraint::Length(badge_w), Constraint::Min(1)]).areas(head);
-    frame.render_widget(
-        Paragraph::new(
-            art.iter()
-                .map(|l| {
-                    Line::from(Span::styled(
-                        l.trim_end().to_string(),
-                        Style::default().fg(t.accent),
-                    ))
-                })
-                .collect::<Vec<Line>>(),
-        ),
-        art_area,
-    );
+    let mut art_lines = vec![Line::from(" ")];
+    art_lines.extend(art.iter().map(|l| {
+        Line::from(Span::styled(
+            format!(" {}", l.trim_end()),
+            Style::default().fg(t.accent),
+        ))
+    }));
+    frame.render_widget(Paragraph::new(art_lines), art_area);
     let measured = |has: bool, text: String| {
         if has {
             text
@@ -1369,8 +1365,8 @@ mod tests {
     fn la_carte_porte_la_premiere_lettre_du_nom() {
         let app = app_epingle(&["nginx.service", "grafana"]);
         let screen = screen(&app, 120, 40);
-        assert!(screen.contains("⡀⠆⠁⡀"), "{screen}");
-        assert!(screen.contains("⠰⠱⠱⠅"), "{screen}");
+        assert!(screen.contains("█▄  █"), "{screen}");
+        assert!(screen.contains("▄▀▀▀▀"), "{screen}");
     }
 
     /// Une case libre entre la bordure et les logs : les lignes ne collent pas au cadre.
@@ -1538,8 +1534,8 @@ mod tests {
         for expected in [
             "nginx.service",
             "grafana",
-            "⡀⠆⠁⡀", // blocs : la première lettre du service
-            "⠰⠱⠱⠅", // blocs : la première lettre du container
+            "█▄  █", // blocs : la première lettre du service
+            "▄▀▀▀▀", // blocs : la première lettre du container
             "cpu   7.5%",
             "net 5.8Ki/s",
             "io  2.9Ki/s",

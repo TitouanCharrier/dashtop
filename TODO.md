@@ -219,15 +219,16 @@ Trois corrections demandées après usage, sur la carte elle-même :
         texte, à gauche comme à droite.
       - **Ce qui casse si ce n'est pas fait** : les logs collent au cadre, le texte se lit mal et
         déborne sur la carte voisine dans la grille.
-- [x] Ascii art = la première lettre du nom de l'entité en blocs, 4 cellules de large sur 3 rangées,
-      soit 8 points de large sur 9 de haut (`nginx.service` → `⡀⠆⠁⡀`, `grafana` → `⠰⠱⠱⠅`,
-      `1password` → `⠃⠮⠖⠁`), tracés à la main sur une grille 8×9 dans l'esprit de `smbraille.tlf`
-      (TOIlet, Sam Hocevar, 2006, licence WTFPL), qui s'arrêtait à 6 points de haut. La table de
-      mots-clés (nginx, postgres, docker, grafana, 24 entrées) et son repli engrenage/caisson sont
-      supprimés, ainsi que leur test. Une lettre hors table (accents, cyrillique) affiche `?`.
-      - **Ce que je vois** : une lettre de 8 points sur 9 dans 4 colonnes de terminal sur 3 rangées,
-        la tête de carte faisant exactement ces 3 rangées ; les compteurs gardent les colonnes
-        restantes, la hauteur de la carte ne change pas.
+- [x] Ascii art = la première lettre du nom de l'entité en demi-blocs (`▀ ▄ █`), 5 colonnes de large
+      sur 3 rangées, soit 5 points de large sur 6 de haut, avec une case de marge à sa gauche et une
+      au-dessus (`nginx.service` → `█▄  █`, `grafana` → `▄▀▀▀▀`, `1password` → ` ▄█  `), tracés à la
+      main sur une grille 5×6 dans l'esprit de `smbraille.tlf` (TOIlet, Sam Hocevar, 2006, licence
+      WTFPL). La table de mots-clés (nginx, postgres, docker, grafana, 24 entrées) et son repli
+      engrenage/caisson sont supprimés, ainsi que leur test. Une lettre hors table (accents,
+      cyrillique) affiche `?`.
+      - **Ce que je vois** : une lettre pleine, sans points, dans 5 colonnes sur 3 rangées, décalée
+        d'une case à droite et d'une case vers le bas ; la tête de carte passe de 3 à 4 rangées, la
+        carte prend une ligne de plus et les compteurs gardent les colonnes restantes.
       - **Ce qui casse si ce n'est pas fait** : rien ; la table restait muette pour 90 % des noms
         (`geth`, `home-assistant`, `vault`).
 - [x] Critère : 154 tests, fmt + clippy `-D warnings`, snapshots `insta` à jour

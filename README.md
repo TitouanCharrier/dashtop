@@ -121,23 +121,24 @@ l'ouverture suivante démarre dessus. Pas dans `config.toml` : celui-là s'écri
 touche jamais.
 
 ```
-┌ nginx.service ──────────────┐
-│⡀⠆⠁⡀ cpu  12.5%  ram 35.0Mi  │
-│⡀⠩⠂⡀ net non mesuré  pids 4  │
-│⡀⠁⠙⡀ io  2.1Ki/s             │
-│ cpu  ⣀⣀⣰⣸⣼⣿⣿⣿⣀⣰⣸⣼⣿⣿⣿    │
-│ net  ⣀⣀⣀⣠⣰⣰⣰⣼⣼⣼⣾⣿⣿⣿    │
-│ io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀    │
-│─────────────────────────────│
-│  nginx[8123]: worker process │
-└─────────────────────────────┘
+┌ nginx.service ────────────────┐
+│        cpu  12.5%  ram 35.0Mi │
+│ █▄  █ net non mesuré  pids 4  │
+│ █▀▄ █ io  2.1Ki/s             │
+│ █  ▀█                         │
+│ cpu  ⣀⣀⣰⣸⣼⣿⣿⣿⣀⣰⣸⣼⣿⣿⣿⣦⣄⣀⣰⣸⣼⣿⣀⣀⣀│
+│ net  ⣀⣀⣀⣠⣰⣰⣰⣼⣼⣼⣾⣿⣿⣿⣶⣴⣰⣀⣠⣰⣸⣀⣀⣀⣀│
+│ io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀│
+│───────────────────────────────│
+│  nginx[8123]: worker process  │
+└───────────────────────────────┘
 ```
 
-L'ascii art d'une carte est sa première lettre en blocs : 4 cellules de 6 points, soit 8 points de
-large sur 9 de haut, dans 4 colonnes de terminal sur 3 rangées (`nginx.service` → `⡀⠆⠁⡀`, `grafana`
-→ `⠰⠱⠱⠅`). Tracés dessinés à la main sur une grille 8×9, dans l'esprit de `smbraille.tlf` (TOIlet,
-Sam Hocevar, WTFPL), qui s'arrêtait à 6 points. 36 glyphes, aucune table de mots-clés à tenir : ce
-sont des blocs sextant (Unicode 13), qu'une police sans sextants rend en points braille.
+L'ascii art d'une carte est sa première lettre en demi-blocs (`▀ ▄ █`) : 5 points de large sur 6 de
+haut, dans 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa gauche et une au-dessus
+(`nginx.service` → `█▄  █`, `grafana` → `▄▀▀▀▀`). Tracés dessinés à la main sur une grille 5×6, dans
+l'esprit de `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL) : 36 glyphes, aucune table de mots-clés à
+tenir, et des pleins quelle que soit la police.
 
 Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
 chiffre. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
