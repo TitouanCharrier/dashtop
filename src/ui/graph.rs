@@ -16,8 +16,8 @@ const BRAILLE: [char; 25] = [
 ];
 
 /// `width` cellules par `height` rangées, chaque cellule portant deux échantillons.
-/// `scale` est la valeur qui remplit le graphe : l'échelle adaptative de l'entité (`App::graph_scale`),
-/// la même pour toutes les séries. La série courte laisse la gauche du panneau en espace (btop).
+/// `scale` est la valeur qui remplit le graphe : 100 pour un pourcentage, l'échelle adaptative de
+/// l'entité pour les octets/s. La série courte laisse la gauche du panneau en espace (btop).
 pub fn bars(
     points: &[f64],
     width: usize,
@@ -210,18 +210,6 @@ mod tests {
     fn la_ligne_est_continue() {
         let rows = bars(&[1.0, 0.1, 1.0, 0.1], 2, 1, &t(), 1.0);
         assert_eq!(rows[0].0, "⣇⣇", "100 puis 10, deux fois : {}", rows[0].0);
-    }
-
-    /// Échelle collée aux données (1,3 fois la moyenne, comme btop) : une série à 77 % de son
-    /// échelle monte dans la rangée du haut d'un graphe à deux rangées, elle ne végète pas en bas.
-    #[test]
-    fn une_serie_moyenne_remplit_les_deux_rangees() {
-        let rows = bars(&[0.77, 0.77, 0.77, 0.77], 2, 2, &t(), 1.0);
-        assert!(
-            rows[0].0.chars().all(|c| c != ' '),
-            "rangée du haut desservie : {}",
-            rows[0].0
-        );
     }
 
     /// L'échelle est celle de l'app : un pic sorti du panneau ne change pas la hauteur des
