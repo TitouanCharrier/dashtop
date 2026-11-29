@@ -141,9 +141,9 @@ tokio::main
   tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
   vivent dans le processus, pas dans la config.
 - **Carte** : ascii art = la première lettre du nom en demi-blocs (`▀ ▄ █`), 5 colonnes sur 3 rangées,
-  5 points de large sur 6 de haut, une case de marge à sa gauche et une au-dessus — tracés à la main
+  5 points de large sur 6 de haut, une case de marge à sa gauche — tracés à la main
   d'après `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL ; case 16 de `TODO.md`). CPU % + RAM + pids, trois
-  graphes braille (CPU, réseau, écriture disque), zone de logs avec une case de marge de chaque côté.
+  graphes braille (CPU, réseau, écriture disque) et zone de logs, chacun encadré d'une case de marge de chaque côté.
   La carte sélectionnée est celle que la boucle lit en priorité ; les autres cartes épinglées sont
   lues une fois en arrière-plan (4 à la fois) et gardent leurs lignes.
 - **Série par entité** : `[cpu %, RAM, réseau B/s, écriture B/s]`, anneau de 300 points ; les

@@ -233,6 +233,15 @@ Trois corrections demandées après usage, sur la carte elle-même :
         (`geth`, `home-assistant`, `vault`).
 - [x] Critère : 154 tests, fmt + clippy `-D warnings`, snapshots `insta` à jour
 
+## 17. Marge du dessus retirée, marge autour des graphes
+
+- [x] Lettre sans marge au-dessus : la tête de carte revient à 3 rangées, la lettre colle au haut
+      de la carte ; la marge d'une case à sa gauche reste.
+- [x] Graphes encadrés d'une case de marge à gauche (devant les labels `cpu`, `net`, `io`) et à
+      droite, dans la carte comme dans la carte agrandie, comme les logs.
+- [x] Test `les_graphes_ont_une_case_de_marge` ; README et Architecture alignés.
+- [x] Critère : 152 tests, fmt + clippy `-D warnings`, snapshots `insta` à jour
+
 ## Différé (v2+)
 
 - [ ] GPU via `nvml-wrapper` (exige `libnvidia-ml` sur l'hôte)

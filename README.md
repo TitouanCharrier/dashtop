@@ -117,20 +117,19 @@ touche jamais.
 
 ```
 ┌ nginx.service ────────────────┐
-│        cpu  12.5%  ram 35.0Mi │
-│ █▄  █ net non mesuré  pids 4  │
-│ █▀▄ █ io  2.1Ki/s             │
-│ █  ▀█                         │
-│ cpu  ⣀⣀⣰⣸⣼⣿⣿⣿⣀⣰⣸⣼⣿⣿⣿⣦⣄⣀⣰⣸⣼⣿⣀⣀⣀│
-│ net  ⣀⣀⣀⣠⣰⣰⣰⣼⣼⣼⣾⣿⣿⣿⣶⣴⣰⣀⣠⣰⣸⣀⣀⣀⣀│
-│ io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀│
+│ █▄  █ cpu  12.5%  ram 35.0Mi │
+│ █▀▄ █ net non mesuré  pids 4  │
+│ █  ▀█ io  2.1Ki/s             │
+│  cpu  ⣀⣀⣰⣸⣼⣿⣿⣿⣀⣰⣸⣼⣿⣿⣿⣦⣄⣀⣰⣸⣼⣿⣀ │
+│  net  ⣀⣀⣀⣠⣰⣰⣰⣼⣼⣼⣾⣿⣿⣿⣶⣴⣰⣀⣠⣰⣸⣀ │
+│  io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ │
 │───────────────────────────────│
 │  nginx[8123]: worker process  │
 └───────────────────────────────┘
 ```
 
 L'ascii art d'une carte est sa première lettre en demi-blocs (`▀ ▄ █`) : 5 points de large sur 6 de
-haut, dans 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa gauche et une au-dessus
+haut, dans 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa gauche
 (`nginx.service` → `█▄  █`, `grafana` → `▄▀▀▀▀`). Tracés dessinés à la main sur une grille 5×6, dans
 l'esprit de `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL) : 36 glyphes, aucune table de mots-clés à
 tenir, et des pleins quelle que soit la police.
@@ -138,7 +137,7 @@ tenir, et des pleins quelle que soit la police.
 Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
 chiffre. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
 premier (4 lectures de journal en parallèle maximum) ; il n'y a pas à passer sur chaque carte. Les
-lignes sont encadrées d'une case de marge de chaque côté.
+lignes sont encadrées d'une case de marge de chaque côté, comme les graphes.
 
 ## NixOS
 

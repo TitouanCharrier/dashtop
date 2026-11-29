@@ -322,7 +322,7 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
         return;
     }
     let [head, graphs, rule, logs] = Layout::vertical([
-        Constraint::Length(4),
+        Constraint::Length(3),
         Constraint::Length(3),
         Constraint::Length(1),
         Constraint::Min(1),
@@ -330,7 +330,7 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
     .areas(inner);
 
     render_card_head(frame, head, app, e);
-    render_card_graphs(frame, graphs, app, e, 1);
+    render_card_graphs(frame, inset_x(graphs), app, e, 1);
     render_rule(frame, rule, t);
     render_card_logs(frame, logs, app, e);
 }
@@ -351,7 +351,7 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
         return;
     }
     let [head, graphs, rule, logs] = Layout::vertical([
-        Constraint::Length(4),
+        Constraint::Length(3),
         Constraint::Length(6),
         Constraint::Length(1),
         Constraint::Min(3),
@@ -359,9 +359,9 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
     .areas(inner);
 
     render_card_head(frame, head, app, e);
-    render_card_graphs(frame, graphs, app, e, 2);
+    render_card_graphs(frame, inset_x(graphs), app, e, 2);
     render_rule(frame, rule, t);
-    render_logs(frame, logs, app);
+    render_logs(frame, inset_x(logs), app);
 }
 
 /// Le haut de la carte : la première lettre du nom en demi-blocs, et les compteurs
@@ -378,17 +378,19 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     let rate = |slot: usize| fmt_bytes(points(slot).last().copied().unwrap_or(0.0) as u64);
 
     // L'art en demi-blocs ne joue que si la carte est assez large : sinon les compteurs prennent
-    // tout. La lettre garde une case de marge à sa gauche et une au-dessus d'elle.
+    // tout. La lettre garde une case de marge à sa gauche.
     let badge_w = if head.width >= 24 { 7 } else { 0 };
     let [art_area, stats_area] =
         Layout::horizontal([Constraint::Length(badge_w), Constraint::Min(1)]).areas(head);
-    let mut art_lines = vec![Line::from(" ")];
-    art_lines.extend(art.iter().map(|l| {
-        Line::from(Span::styled(
-            format!(" {}", l.trim_end()),
-            Style::default().fg(t.accent),
-        ))
-    }));
+    let art_lines: Vec<Line> = art
+        .iter()
+        .map(|l| {
+            Line::from(Span::styled(
+                format!(" {}", l.trim_end()),
+                Style::default().fg(t.accent),
+            ))
+        })
+        .collect();
     frame.render_widget(Paragraph::new(art_lines), art_area);
     let measured = |has: bool, text: String| {
         if has {
@@ -1388,6 +1390,26 @@ mod tests {
         assert!(
             shown.starts_with("Jul 06"),
             "les logs commencent après la marge : {line}"
+        );
+        let right = chars.iter().rposition(|&c| c == '│').unwrap();
+        assert_eq!(chars[right - 1], ' ', "marge droite : {line}");
+    }
+
+    /// Une case de marge de chaque cété des graphes : les labels ne collent pas au cadre.
+    #[test]
+    fn les_graphes_ont_une_case_de_marge() {
+        let app = app_epingle(&["nginx.service"]);
+        let rows = rows(&app, 120, 40);
+        let line = rows
+            .iter()
+            .find(|r| r.contains("cpu") && r.contains("série"))
+            .unwrap();
+        let chars: Vec<char> = line.chars().collect();
+        let border = chars.iter().position(|&c| c == '│').unwrap();
+        assert_eq!(chars[border + 1], ' ', "marge gauche : {line}");
+        assert!(
+            chars[border + 2..].starts_with(&['c', 'p', 'u'][..]),
+            "le label commence après la marge : {line}"
         );
         let right = chars.iter().rposition(|&c| c == '│').unwrap();
         assert_eq!(chars[right - 1], ' ', "marge droite : {line}");
