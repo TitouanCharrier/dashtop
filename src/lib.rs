@@ -103,7 +103,9 @@ pub async fn run(
                     app.set_logs(&unit, out);
                 }
             },
-            probed = &mut probe => match probed {
+            // Garde obligatoire : le loop repoll `probe`, et tokio panique (« polled after
+            // completion ») sur une tâche dont le résultat a déjà été lu.
+            probed = &mut probe, if !probe.is_finished() => match probed {
                 Ok(status) => app.logs = status,
                 Err(e) => app.logs = source::SourceStatus::Unavailable(format!("journal : {e}")),
             },
@@ -294,4 +296,24 @@ pub fn append_log(path: &Path, line: &str) -> io::Result<()> {
 /// Écarte les intervalles absurdement courts qui satureraient le canal de l'UI.
 pub fn clamp_interval(secs: f64) -> Duration {
     Duration::from_secs_f64(secs.max(0.05))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    /// Le loop de `run` repoll `&mut probe` à chaque tour : sans la garde, tokio panique dès que
+    /// le résultat de la sonde est lu (« JoinHandle polled after completion »).
+    #[tokio::test]
+    async fn la_sonde_lue_une_fois_ne_rend_pas_panique() {
+        let mut probe = tokio::spawn(async { 7u8 });
+        let mut got: Option<u8> = None;
+        for _ in 0..3 {
+            tokio::select! {
+                v = &mut probe, if !probe.is_finished() => got = v.ok(),
+                _ = tokio::time::sleep(Duration::from_millis(5)) => {}
+            }
+        }
+        assert_eq!(got, Some(7));
+    }
 }

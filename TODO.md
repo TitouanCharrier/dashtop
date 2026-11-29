@@ -179,6 +179,21 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
         'libpod-*'` (dans ta session) doit rendre les scopes de tes containers ; si l'arborescence
         est ailleurs, la source retombe sur l'API et le warning une fois par container revient.
 
+## 15. Panique à l'ouverture (machine réelle)
+
+- [x] **`dashtop a paniqué : JoinHandle polled after completion`** : la sonde de journal, mise à
+      côté du premier rendu pour que l'écran démarre vite, était repollée à chaque tour du loop.
+      Tokio panique quand on repoll une tâche dont le résultat est déjà lu. La branche porte
+      maintenant `if !probe.is_finished()` : le résultat est lu une fois, la branche se ferme.
+      - **Ce que je vois** : dashtop s'ouvre, la ligne du header passe de « journal : en cours »
+        à son résultat, et rien ne panique.
+      - **Ce qui casse si ce n'est pas fait** : dashtop ne s'ouvre pas du tout, terminal rendu.
+      - **Ce que j'ai vérifié** : contre-épreuve jouée — la garde retirée dans le test, le
+        journal du test rend exactement `JoinHandle polled after completion` à `tokio/task/core.rs`,
+        la ligne de ta panic ; la garde remise, 150 tests passent, fmt + clippy `-D warnings`.
+      - **Ce que je n'ai pas pu vérifier** : `run` en entier sur un vrai terminal (la sandbox n'a
+        pas de tty) : le test exerce la forme exacte de la boucle, pas la boucle elle-même.
+
 ## Différé (v2+)
 
 - [ ] GPU via `nvml-wrapper` (exige `libnvidia-ml` sur l'hôte)
