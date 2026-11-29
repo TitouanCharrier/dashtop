@@ -1,58 +1,80 @@
-//! Graphe en aire braille, le modèle de btop : la série est étalée sur toute la largeur du panneau
-//! (plateaux quand elle est courte), la colonne est pleine du bas jusqu'au niveau.
-//!
-//! Pas de crate de sparkline : une grille de bits et le dégradé du thème.
+//! Graphe en aire braille, copié de btop (`src/btop_draw.cpp`, table `braille_up`) : une cellule
+//! porte deux échantillons consécutifs, chacun quantifié sur 5 niveaux, la table des 25 cellules
+//! encode le passage de la valeur précédente à la valeur courante. Zéro reste visible (1er niveau,
+//! comme `graph_no_zero`), et une série courte laisse la gauche du panneau en espace.
 
 use ratatui::style::Color;
 
 use crate::ui::theme::{self, Theme};
 
-/// Bits des points d'une cellule, par (colonne 0|1, niveau 0 = le plus bas).
-/// Les points braille sont numérotés 1..6 du haut vers le bas, colonne gauche puis droite :
-/// un niveau bas allume donc les points du bas (7 et 8), un niveau haut les points 1 et 2.
-const DOTS: [[u16; 4]; 2] = [
-    [0x0040, 0x0010, 0x0004, 0x0001],
-    [0x0080, 0x0020, 0x0008, 0x0002],
+/// Table de btop : (valeur précédente, valeur courante) toutes deux sur 0..4 → cellule braille.
+const BRAILLE: [char; 25] = [
+    ' ', '⢀', '⢠', '⢰', '⢸', '⡀', '⣀', '⣠', '⣰', '⣸', '⡄', '⣄', '⣤', '⣴', '⣼', '⡆', '⣆', '⣦', '⣶',
+    '⣾', '⡇', '⣇', '⣧', '⣷', '⣿',
 ];
 
-/// `width` cellules par `height` lignes de texte : la série tient exactement dans le panneau.
-/// Une cellule porte deux colonnes. Toute colonne est dessinée, sans trou dans le panneau, et
-/// part de la ligne de base : jamais un point avec du vide sous lui.
+/// `width` cellules par `height` lignes de texte, chaque cellule portant deux échantillons.
+/// Le dégradé de la cellule suit la plus haute de ses deux valeurs, comme dans btop.
 pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(String, Vec<Color>)> {
-    let levels = height * 4;
-    if width == 0 || levels == 0 || points.is_empty() {
+    if width == 0 || height == 0 || points.is_empty() {
         return Vec::new();
     }
-    let cols = width * 2;
+    let count = width * 2;
     let max = points.iter().fold(0.0f64, |a, &b| a.max(b)).max(1.0);
-    let series = &points[points.len().saturating_sub(cols)..];
-    let mut grid = vec![vec![0u16; width]; height];
-    let mut colmax = vec![0.0f64; cols];
-    for x in 0..cols {
-        // Chaque colonne de l'écran reçoit un échantillon : la série courte s'étale en plateaux,
-        // la série longue tient 1 pour 1 sur les dernières colonnes.
-        let p = series[x * series.len() / cols];
-        colmax[x] = p;
-        let level = ((p / max * levels as f64).floor() as usize).min(levels - 1);
-        // L'aire est remplie : tous les points sous le niveau sont allumés, comme dans btop.
-        for l in 0..=level {
-            grid[(levels - 1 - l) / 4][x / 2] |= DOTS[x % 2][l % 4];
+    let start = points.len().saturating_sub(count);
+    let series = &points[start..];
+    let pct = |v: f64| v / max * 100.0;
+    // Btop : marge 0,3 sur une ligne, 0,1 au-delà, et le zéro ne descend jamais sous le niveau 1.
+    let m = if height == 1 { 0.3 } else { 0.1 };
+    let quant = |v: f64, high: f64, low: f64| -> usize {
+        if v >= high {
+            4
+        } else if v <= low {
+            1
+        } else {
+            ((v - low) * 4.0 / (high - low) + m).round().clamp(1.0, 4.0) as usize
         }
+    };
+    let mut last = if start > 0 {
+        pct(points[start - 1])
+    } else {
+        0.0
+    };
+    // Série courte : le présent reste à droite, la gauche du panneau reste vide (btop).
+    let off = width - series.len().div_ceil(2);
+    let mut grid = vec![vec![' '; width]; height];
+    let mut cellmax = vec![0.0f64; width];
+    for (i, &p) in series.iter().enumerate() {
+        let cur = pct(p);
+        let cell = off + i / 2;
+        cellmax[cell] = cellmax[cell].max(last.max(cur));
+        for (h, line) in grid.iter_mut().enumerate() {
+            let high = if height > 1 {
+                (100.0 * (height - h) as f64 / height as f64).round()
+            } else {
+                100.0
+            };
+            let low = if height > 1 {
+                (100.0 * (height - h - 1) as f64 / height as f64).round()
+            } else {
+                0.0
+            };
+            line[cell] = BRAILLE[quant(last, high, low) * 5 + quant(cur, high, low)];
+        }
+        last = cur;
     }
-    (0..height)
-        .map(|row| {
-            let mut s = String::new();
-            let mut colors = Vec::with_capacity(width);
-            for (c, &bits) in grid[row].iter().enumerate() {
-                let v = colmax[c * 2].max(colmax[c * 2 + 1]);
-                s.push(char::from_u32(0x2800 + bits as u32).unwrap_or(' '));
-                // Un caractère braille porte une seule couleur : comme btop, la teinte vient de la
-                // hauteur de la cellule, bornée par la valeur de la colonne. Vert en bas, orange
-                // au milieu, rouge en haut ; une colonne basse reste verte jusqu'en haut.
-                let ratio = (v / max).min((height - row) as f64 / height as f64);
-                colors.push(theme::ramp(t, ratio));
-            }
-            (s, colors)
+    grid.into_iter()
+        .enumerate()
+        .map(|(row, cells)| {
+            let colors = (0..width)
+                .map(|c| {
+                    // Un caractère braille porte une seule couleur : la teinte vient de la valeur
+                    // de la cellule, bornée par la rangée (vert en bas, rouge en haut).
+                    let ratio = (cellmax[c] / 100.0).min((height - row) as f64 / height as f64);
+                    theme::ramp(t, ratio)
+                })
+                .collect();
+            (cells.into_iter().collect(), colors)
         })
         .collect()
 }
@@ -66,28 +88,23 @@ mod tests {
         theme::resolve("nord", &theme::Themes::new())
     }
 
+    /// La cellule encode le passage de la valeur précédente à la courante, table de btop.
     #[test]
-    fn une_colonne_pleine_allume_les_quatre_points_et_une_colonne_basse_le_point_du_bas() {
-        let haut = bars(&[1.0, 1.0], 1, 1, &t())[0].0.clone();
-        let bas = bars(&[0.0, 0.0], 1, 1, &t())[0].0.clone();
-        assert_eq!(haut.chars().next().unwrap() as u32, 0x2800 + 0xFF);
-        assert_eq!(bas.chars().next().unwrap() as u32, 0x2800 + 0xC0);
+    fn la_cellule_encode_les_deux_valeurs_voisines() {
+        // 100 puis 0 : colonne gauche pleine, droite au premier niveau.
+        let rows = bars(&[100.0, 100.0, 0.0], 1, 1, &t());
+        assert_eq!(rows[0].0.chars().next().unwrap(), '⣇');
+        // Zéro plat : le premier niveau reste visible, jamais de ligne vide.
+        let rows = bars(&[0.0, 0.0], 1, 1, &t());
+        assert_eq!(rows[0].0.chars().next().unwrap(), '⣀');
     }
 
     #[test]
     fn le_remplissage_monte_de_la_ligne_du_bas_vers_celle_du_haut() {
-        // Deux colonnes sur deux lignes : mi-charge à gauche, pleine à droite.
+        // Deux cellules sur deux lignes : mi-charge à gauche, pleine à droite.
         let rows = bars(&[0.5, 0.5, 1.0, 1.0], 2, 2, &t());
-        assert_eq!(
-            rows[1].0, "\u{28ff}\u{28ff}",
-            "ligne du bas : {}",
-            rows[1].0
-        );
-        assert_eq!(
-            rows[0].0, "\u{28c0}\u{28ff}",
-            "ligne du haut : {}",
-            rows[0].0
-        );
+        assert_eq!(rows[1].0, "⣿⣿", "ligne du bas : {}", rows[1].0);
+        assert_eq!(rows[0].0, "⣀⣿", "ligne du haut : {}", rows[0].0);
     }
 
     #[test]
@@ -150,33 +167,20 @@ mod tests {
         assert!(bars(&[1.0], 0, 1, &t()).is_empty());
     }
 
-    /// Une série plus courte que le graphe s'étale sur toute la largeur : aucune colonne vide.
+    /// Une série plus courte que le panneau laisse la gauche en espace, le présent à droite (btop).
     #[test]
-    fn une_serie_courte_remplit_tout_le_graphe() {
+    fn une_serie_courte_se_place_a_droite() {
         let rows = bars(&[0.5, 1.0], 3, 1, &t());
-        let cells: Vec<u32> = rows[0].0.chars().map(|c| c as u32).collect();
-        assert_eq!(cells[0], 0x2800 + 0xFC, "gauche : plateaux de 0,5");
-        assert_eq!(
-            cells[2],
-            0x2800 + 0xFF,
-            "droite : plateaux de 1,0 : {cells:?}"
-        );
+        let cells: Vec<char> = rows[0].0.chars().collect();
+        assert_eq!(cells[0], ' ', "gauche : espace");
+        assert_eq!(cells[2], '⣼', "droite : 0,5 puis 1,0 : {cells:?}");
     }
 
-    /// Le tracé part de la ligne de base : une colonne basse n'allume que le point du bas, jamais
-    /// un point isolé au milieu du panneau.
+    /// Le graphe est une ligne continue : chaque cellule relie la valeur qui la précède à la
+    /// sienne, jamais un point posé sans liaison.
     #[test]
-    fn le_tracé_part_de_la_ligne_de_base() {
-        let rows = bars(&[1.0, 0.1, 1.0, 0.1], 2, 2, &t());
-        assert_eq!(
-            rows[1].0.chars().next().unwrap() as u32,
-            0x2800 + 0xD5,
-            "ligne du bas : pics pleins + point de base du creux"
-        );
-        assert_eq!(
-            rows[0].0.chars().next().unwrap() as u32,
-            0x2800 + 0x55,
-            "ligne du haut : les pics seuls, aucun point isolé"
-        );
+    fn la_ligne_est_continue() {
+        let rows = bars(&[1.0, 0.1, 1.0, 0.1], 2, 1, &t());
+        assert_eq!(rows[0].0, "⣇⣇", "100 puis 10, deux fois : {}", rows[0].0);
     }
 }
