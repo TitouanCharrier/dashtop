@@ -128,11 +128,12 @@ tokio::main
   colonne basse laisse la rangée vide, jamais un point suspendu. Une rangée par carte, deux dans la carte
   agrandie ; la couleur est celle de la cellule sur une rangée, celle de la rangée entière sinon — vert
   en bas, rouge en haut.
-- **L'échelle d'un graphe ne bouge pas à chaque tick** (le graphe de btop défile, il ne se dessine pas
-  à chaque fois) : le CPU a 100 % figé, réseau et écriture disk use l'hystérésis de `graph_max` de
-  btop — montée à 1,3 fois la moyenne après 5 dépassements, redescente à 3 fois la moyenne après 5
-  points sous un dixième de l'échelle, plancher 10 KiB/s (`App::graph_scale`). Une colonne déjà dessinée
-  garde donc sa hauteur en défilant. Le panneau « cœurs » (barres par cœur) et le panneau « graphe » de
+- **L'échelle d'un graphe ne bouge pas à chaque tick** (le graphe de btop défile, il ne se
+  dessine pas à chaque fois) : les trois séries suivent l'hystérésis de `graph_max` de btop — montée à
+  1,3 fois la moyenne après 5 dépassements, redescente à 3 fois la moyenne après 5 points sous un
+  dixième de l'échelle, plancher 10 % pour le CPU et 10 KiB/s pour réseau et écriture
+  (`App::graph_scale`). Une colonne déjà dessinée garde sa hauteur en défilant, et une série de
+  quelques pourcents remplit le panneau au lieu d'y végéter en bas. Le panneau « cœurs » (barres par cœur) et le panneau « graphe » de
   la sélection sont retirés : le header donne le CPU total et le nombre de cœurs.
 - **Règle** : une ligne de traits sépare les graphes des logs, dans la carte et dans la carte agrandie.
 
