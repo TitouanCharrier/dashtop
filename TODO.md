@@ -158,6 +158,27 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
         exigé en moins de 2 s). 149 tests.
       - **Ce que je n'ai pas pu vérifier** : le rendu à l'œil sur un vrai terminal.
 
+## 14. Le journal de la machine réelle
+
+- [x] **Plus de `WARN … stats : missing field 'read'` à chaque tick** : la réponse `stats` de
+      podman n'a pas les champs Docker que `bollard` exige, l'appel est donc un échec permanent.
+      Il est journalisé **une fois par container**, pas à chaque tick, et dit ce qu'il coûte
+      (« réseau et écriture non mesurés »).
+      - **Ce que je vois** : le journal reste lisible ; la carte écrit `net non mesuré`.
+      - **Ce qui casse si ce n'est pas fait** : 9 containers × 1 ligne par tick = le journal
+        de l'outil devient du bruit, et la vraie panne s'y noie.
+- [x] **CPU et RAM des containers podman lus dans leur cgroup** : les candidats comprenaient
+      `app.slice/libpod-<id>.pod` (podman ≤ 3) et rien de l'emplacement de podman ≥ 4,
+      `…/user@<uid>.service/user.slice/libpod-<id>.scope/container` — d'où l'appel à l'API. Le
+      sous-cgroup `container/` est cherché avant le scope : c'est là que `cpu.stat` et
+      `memory.current` comptent, le scope au-dessus reste à 0.
+      - **Ce que j'ai vérifié** : test de lecture sur un arbre posé comme sur la machine ;
+        149 tests, fmt + clippy `-D warnings`. L'emplacement est celui que podman documente
+        (`podman inspect -f '{{.State.CgroupPath}}`).
+      - **Ce que je n'ai pas pu vérifier** : ta machine. `find /sys/fs/cgroup -maxdepth 6 -name
+        'libpod-*'` (dans ta session) doit rendre les scopes de tes containers ; si l'arborescence
+        est ailleurs, la source retombe sur l'API et le warning une fois par container revient.
+
 ## Différé (v2+)
 
 - [ ] GPU via `nvml-wrapper` (exige `libnvidia-ml` sur l'hôte)

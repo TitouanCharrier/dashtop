@@ -41,28 +41,38 @@ pub fn systemd_candidates(root: &Path, unit: &str) -> Vec<PathBuf> {
 /// Container -> candidats d'emplacement selon le driver de cgroup.
 /// `shortcut: pilotes cgroupfs/libpod couverts grossièrement, à préciser si un parc concerné existe`.
 pub fn container_candidates(root: &Path, id: &str) -> Vec<PathBuf> {
-    let mut v = vec![
+    let scope = format!("libpod-{id}.scope");
+    let mut bases = vec![
         root.join("system.slice").join(format!("docker-{id}.scope")),
         root.join("docker").join(id),
-        // Podman rootful (cgroup v2, pilote systemd).
+        // Podman rootful (cgroup v2, pilote systemd) : `<id>` chez podman ≤ 3, `libpod-<id>.scope` après.
         root.join("libpod-parent").join(id),
         root.join("libpod").join(id),
+        root.join("libpod-parent").join(&scope),
+        root.join("libpod").join(&scope),
     ];
     if let Some(uid) = current_uid() {
-        v.extend(rootless_candidates(root, uid, id));
+        bases.extend(rootless_bases(root, uid, id));
     }
-    v
+    // crun pose les processus du container dans un sous-cgroup `container/` : c'est là que
+    // `cpu.stat` et `memory.current` comptent, le scope au-dessus reste à 0. D'où le fils d'abord.
+    bases
+        .into_iter()
+        .flat_map(|b| [b.join("container"), b])
+        .collect()
 }
 
-/// Podman **rootless** : les containers de l'utilisateur vivent dans son slice, sous deux formes selon
-/// le pilote (`app.slice/libpod-<id>.pod`, ou `app/libpod-<id>.pod` chez systemd ≤ 253).
-fn rootless_candidates(root: &Path, uid: u32, id: &str) -> [PathBuf; 2] {
+/// Les emplacements du slice de l'utilisateur, du plus récent (podman ≥ 4) au plus ancien.
+fn rootless_bases(root: &Path, uid: u32, id: &str) -> Vec<PathBuf> {
     let base = root
         .join("user.slice")
         .join(format!("user-{uid}.slice"))
         .join(format!("user@{uid}.service"));
     let pod = format!("libpod-{id}.pod");
-    [
+    let scope = format!("libpod-{id}.scope");
+    vec![
+        base.join("user.slice").join(&scope),
+        base.join("app.slice").join(&scope),
         base.join("app.slice").join(&pod),
         base.join("app").join(&pod),
     ]
@@ -238,21 +248,31 @@ mod tests {
         let c = container_candidates(Path::new("/sys/fs/cgroup"), "abc123");
         assert_eq!(
             c[0],
-            PathBuf::from("/sys/fs/cgroup/system.slice/docker-abc123.scope")
+            PathBuf::from("/sys/fs/cgroup/system.slice/docker-abc123.scope/container"),
+            "le sous-cgroup de crun est cherché avant le scope"
         );
         assert!(
             c.contains(&PathBuf::from("/sys/fs/cgroup/libpod/abc123")),
-            "Podman rootful"
+            "Podman rootful, podman ≤ 3"
+        );
+        assert!(
+            c.contains(&PathBuf::from(
+                "/sys/fs/cgroup/libpod-parent/libpod-abc123.scope"
+            )),
+            "Podman rootful, podman ≥ 4"
         );
     }
 
     #[test]
     fn chemin_container_podman_rootless() {
+        let base = "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service";
         assert_eq!(
-            rootless_candidates(Path::new("/sys/fs/cgroup"), 1000, "abc123"),
+            rootless_bases(Path::new("/sys/fs/cgroup"), 1000, "abc123"),
             [
-                PathBuf::from("/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/libpod-abc123.pod"),
-                PathBuf::from("/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app/libpod-abc123.pod"),
+                PathBuf::from(format!("{base}/user.slice/libpod-abc123.scope")),
+                PathBuf::from(format!("{base}/app.slice/libpod-abc123.scope")),
+                PathBuf::from(format!("{base}/app.slice/libpod-abc123.pod")),
+                PathBuf::from(format!("{base}/app/libpod-abc123.pod")),
             ]
         );
         use std::ffi::OsStr;
@@ -266,6 +286,28 @@ mod tests {
             "hors session systemd : repli sur l'API stats"
         );
         assert_eq!(uid_from_runtime_dir(Some(OsStr::new("/run/user"))), None);
+    }
+
+    #[test]
+    fn podman_rootless_est_lu_dans_son_sous_cgroup() {
+        // Le cas de la machine réelle : podman ≥ 4 rootless, `…/user.slice/libpod-<id>.scope/container`.
+        // Sans ce chemin, les cartes restent à 0 et la source appelle une API qui répond mal.
+        let root = std::env::temp_dir().join("dashtop-cgroup-podman");
+        let dirs = rootless_bases(&root, 1000, "abc123");
+        let container = dirs[0].join("container");
+        std::fs::create_dir_all(&container).unwrap();
+        std::fs::write(container.join("memory.current"), "4096\n").unwrap();
+        std::fs::write(container.join("cpu.stat"), "usage_usec 1234\n").unwrap();
+        std::fs::write(container.join("pids.current"), "7\n").unwrap();
+
+        let dirs = dirs
+            .into_iter()
+            .flat_map(|b| [b.join("container"), b])
+            .collect();
+        let s = stats_for(dirs).unwrap();
+        assert_eq!((s.mem_bytes, s.cpu_usage_usec, s.pids), (4096, 1234, 7));
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

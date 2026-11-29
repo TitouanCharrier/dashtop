@@ -30,6 +30,8 @@ pub struct DockerSource {
     pub cgroup_root: PathBuf,
     client: Mutex<Option<Docker>>,
     status: Mutex<SourceStatus>,
+    /// Containers déjà journalisés : `stats` échoue sur le même container à chaque tick.
+    warned: Mutex<HashSet<String>>,
 }
 
 impl DockerSource {
@@ -40,6 +42,7 @@ impl DockerSource {
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
             client: Mutex::new(None),
             status: Mutex::new(SourceStatus::Unavailable("non collecté".into())),
+            warned: Mutex::new(HashSet::new()),
         }
     }
 
@@ -143,7 +146,12 @@ impl Source for DockerSource {
                         Ok(Some(s)) => Some(s),
                         Ok(None) => None,
                         Err(e) => {
-                            tracing::warn!(%id, "stats : {e}");
+                            // Une seule fois par container : podman ne renvoie pas les champs
+                            // Docker de `stats` (`read` absent), l'échec est donc permanent et
+                            // remplissait le journal à chaque tick.
+                            if self.warned.lock().unwrap().insert(id.clone()) {
+                                tracing::warn!(%id, "stats : {e} → réseau et écriture non mesurés");
+                            }
                             None
                         }
                     }
@@ -373,7 +381,6 @@ pub fn entity(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn fixture<T: serde::de::DeserializeOwned>(name: &str) -> T {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -511,19 +518,6 @@ mod tests {
         assert_eq!(status_of("exited"), Status::Exited);
         assert_eq!(status_of("dead"), Status::Exited);
         assert_eq!(status_of("paused"), Status::Unknown);
-    }
-
-    #[test]
-    fn chemin_cgroup_container() {
-        // Pilote systemd (docker-{id}.scope) et pilotes cgroupfs/libpod.
-        let root = Path::new("/sys/fs/cgroup");
-        let c = cgroup::container_candidates(root, "9f1c2b3a4d5e");
-        assert_eq!(
-            c[0],
-            PathBuf::from("/sys/fs/cgroup/system.slice/docker-9f1c2b3a4d5e.scope")
-        );
-        assert!(c.contains(&PathBuf::from("/sys/fs/cgroup/docker/9f1c2b3a4d5e")));
-        assert!(c.contains(&PathBuf::from("/sys/fs/cgroup/libpod/9f1c2b3a4d5e")));
     }
 
     /// Le flux d'événements rend les containers morts et supprimés, avec leur code de sortie.

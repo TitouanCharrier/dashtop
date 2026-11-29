@@ -226,6 +226,11 @@ de chaque source absente). `dashtop` n'ouvre pas de terminal dans ce mode.
   coupe la source (`Degraded: timeout`) — l'écran reste lisible, l'état est affiché.
 - Logs = `journalctl` en subprocess borné (200 lignes, 5 s), tué quand la zone de logs se ferme ;
   podman via son socket API.
+- **Réseau et écriture d'un container** : ils viennent de l'API `stats` du daemon. Podman n'en
+  renvoie pas les champs Docker → pour un container Podman ces deux compteurs restent
+  `non mesuré`, et le journal le dit **une fois par container** (pas à chaque tick). CPU et RAM
+  viennent du cgroup, Podman rootless compris : `…/user@<uid>.service/user.slice/libpod-<id>.scope/container`,
+  ce qui demande `XDG_RUNTIME_DIR`, donc de tourner dans la session de l'utilisateur.
 - Fenêtres bornées par conception : événements Docker sur 60 s (20 max). Un crash vu il y a plus
   longtemps ne s'affiche pas.
 - cgroup v1 : RAM/CPU du seul processus principal (repli `/proc`), pas la somme de la cgroup.
