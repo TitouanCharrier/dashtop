@@ -6,6 +6,7 @@ pub mod badge;
 pub mod graph;
 pub mod theme;
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use ratatui::{
@@ -53,13 +54,21 @@ pub fn render(frame: &mut Frame, app: &App) {
     render_body(frame, body, app);
     render_footer(frame, footer, app);
     if app.picker {
-        render_picker(frame, frame.area(), app);
+        render_picker(frame, area, app);
     }
     if app.help {
-        render_help(frame, frame.area(), app);
+        render_help(frame, area, app);
     }
 }
 
+/// Cadre arrondi, comme bashtop : le style (titre, bordure) se pose dessus ensuite.
+fn panel() -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+}
+
+/// Les 6 lignes du haut : nom de l'hôte, système, processus, état des sources.
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     let host = &app.host;
@@ -166,12 +175,8 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     ]);
 
     frame.render_widget(
-        Paragraph::new(vec![title, stats, proc, sources_line(app, t)]).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .title(format!(" {name} ")),
-        ),
+        Paragraph::new(vec![title, stats, proc, sources_line(app, t)])
+            .block(panel().title(format!(" {name} "))),
         area,
     );
 }
@@ -239,9 +244,7 @@ fn render_matrix(frame: &mut Frame, area: Rect, rows: &[(Color, String)], t: &Th
         .collect();
     frame.render_widget(
         Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
+            panel()
                 .title(" dégradation ")
                 .title_style(Style::default().fg(t.warn)),
         ),
@@ -278,29 +281,28 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
                     Style::default().fg(t.muted),
                 )),
             ])
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .title(" cartes "),
-            ),
+            .block(panel().title(" cartes ")),
             area,
         );
         return;
     }
     let lanes = Layout::vertical(vec![Constraint::Min(10); ranks.len().div_ceil(2)]).split(area);
+    let sel = ranks.get(app.selected).copied();
     for (lane, pair) in ranks.chunks(2).enumerate() {
-        let cols = Layout::horizontal(
-            pair.iter()
-                .map(|_| Constraint::Percentage(50))
-                .collect::<Vec<Constraint>>(),
-        )
-        .split(lanes[lane]);
+        let cols =
+            Layout::horizontal(pair.iter().map(|_| Constraint::Percentage(50))).split(lanes[lane]);
         for (i, &idx) in pair.iter().enumerate() {
-            let selected = ranks.iter().position(|&r| r == idx) == Some(app.selected);
-            render_card(frame, cols[i], app, idx, selected);
+            render_card(frame, cols[i], app, idx, sel == Some(idx), false);
         }
     }
+}
+
+/// Les échantillons d'une série de la carte (`cpu`, `net`, `io`), dans l'ordre du temps.
+fn points(app: &App, e: &Entity, slot: usize) -> Vec<f64> {
+    app.series
+        .get(&e.unit)
+        .map(|r| r.iter().map(|p| p[slot]).collect())
+        .unwrap_or_default()
 }
 
 /// Les compteurs de la carte (« cpu 12.5%  ram 35.0Mi  up 2h00 ») : ce qui reste au nom en art.
@@ -328,7 +330,9 @@ fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
 }
 
 /// Carte épinglée : compteurs, trois graphes (CPU, réseau, écriture disque), règle, logs.
-fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: bool) {
+/// `selected` = bordure double ; `detail` = carte en grand (`Entrée`), graphes et logs prennent
+/// toute la hauteur et les logs se parcourent.
+fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: bool, detail: bool) {
     let t = &app.theme;
     let Some(e) = app.entities.get(idx) else {
         return;
@@ -336,71 +340,57 @@ fn render_card(frame: &mut Frame, area: Rect, app: &App, idx: usize, selected: b
     let card = card_block(e, t, selected);
     let inner = card.inner(area);
     frame.render_widget(card, area);
-    if inner.height < 6 || inner.width < 14 {
+    let min_height = if detail { 10 } else { 6 };
+    if inner.height < min_height || inner.width < 14 {
         return;
     }
     let [head, graphs, rule, logs] = Layout::vertical([
         Constraint::Length(3),
-        Constraint::Length(3),
+        Constraint::Length(if detail { 6 } else { 3 }),
         Constraint::Length(1),
-        Constraint::Min(1),
+        Constraint::Min(if detail { 3 } else { 1 }),
     ])
     .areas(inner);
 
     render_card_head(frame, head, app, e);
-    render_card_graphs(frame, inset_x(graphs), app, e, 1);
+    render_card_graphs(frame, inset_x(graphs), app, e, if detail { 2 } else { 1 });
     render_rule(frame, rule, t);
-    render_card_logs(frame, logs, app, e);
+    if detail {
+        render_logs(frame, inset_x(logs), app);
+    } else {
+        render_card_logs(frame, logs, app, e);
+    }
 }
 
-/// Carte sélectionnée en grand (`Entrée`) : tout le corps, les autres cartes effacées, le header
-/// conservé. Les graphes prennent de la hauteur, les logs prennent le bas et se parcourent.
+/// Carte sélectionnée en grand : la carte seule sur tout le corps ; sans sélection, l'accueil.
 fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
-    let t = &app.theme;
-    let Some(idx) = app.rows().into_iter().nth(app.selected) else {
-        render_home(frame, area, app);
-        return;
-    };
-    let e = &app.entities[idx];
-    let card = card_block(e, t, true);
-    let inner = card.inner(area);
-    frame.render_widget(card, area);
-    if inner.height < 10 || inner.width < 14 {
-        return;
+    match app.rows().into_iter().nth(app.selected) {
+        Some(idx) => render_card(frame, area, app, idx, true, true),
+        None => render_home(frame, area, app),
     }
-    let [head, graphs, rule, logs] = Layout::vertical([
-        Constraint::Length(3),
-        Constraint::Length(6),
-        Constraint::Length(1),
-        Constraint::Min(3),
-    ])
-    .areas(inner);
-
-    render_card_head(frame, head, app, e);
-    render_card_graphs(frame, inset_x(graphs), app, e, 2);
-    render_rule(frame, rule, t);
-    render_logs(frame, inset_x(logs), app);
 }
 
 /// Le haut de la carte : la première lettre du nom en demi-blocs, et les compteurs
 /// cpu/ram/net/io, pids, restarts.
 fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     let t = &app.theme;
-    let art = badge::badge(&e.name, (head.width as usize).saturating_sub(STATS_W));
-    let points = |slot: usize| -> Vec<f64> {
-        app.series
-            .get(&e.unit)
-            .map(|r| r.iter().map(|p| p[slot]).collect())
-            .unwrap_or_default()
-    };
-    let rate = |slot: usize| fmt_bytes(points(slot).last().copied().unwrap_or(0.0) as u64);
-
     // L'art en demi-blocs ne joue que si la carte est assez large : sinon les compteurs prennent
     // tout. Le nom garde une case de marge à sa gauche, et s'arrête à la dernière signe complète.
     let badge_w = if head.width >= 24 {
         head.width.saturating_sub(STATS_W as u16)
     } else {
         0
+    };
+    let art = badge::badge(&e.name, badge_w as usize);
+    // Le dernier échantillon suffit aux compteurs : ils affichent le débit courant, pas la série.
+    let rate = |slot: usize| {
+        fmt_bytes(
+            app.series
+                .get(&e.unit)
+                .and_then(|r| r.back())
+                .map(|p| p[slot] as u64)
+                .unwrap_or(0),
+        )
     };
     let [art_area, stats_area] =
         Layout::horizontal([Constraint::Length(badge_w), Constraint::Min(1)]).areas(head);
@@ -452,12 +442,6 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
 /// Les graphes de la carte : `rows` rangées de points braille par série (CPU, réseau, écriture).
 fn render_card_graphs(frame: &mut Frame, graphs: Rect, app: &App, e: &Entity, rows: usize) {
     let t = &app.theme;
-    let points = |slot: usize| -> Vec<f64> {
-        app.series
-            .get(&e.unit)
-            .map(|r| r.iter().map(|p| p[slot]).collect())
-            .unwrap_or_default()
-    };
     let width = (graphs.width as usize).saturating_sub(5);
     // Un compteur que la source ne mesure pas (réseau par service, io de Podman) : la rangée garde sa
     // place, grise et sans points. Jamais une carte qui change de hauteur selon l'entité.
@@ -468,7 +452,16 @@ fn render_card_graphs(frame: &mut Frame, graphs: Rect, app: &App, e: &Entity, ro
     };
     let lines: Vec<Line> = [("cpu", 0), ("net", 2), ("io", 3)]
         .iter()
-        .flat_map(|(label, slot)| bar_block(label, &points(*slot), width, rows, t, measured(*slot)))
+        .flat_map(|(label, slot)| {
+            bar_block(
+                label,
+                &points(app, e, *slot),
+                width,
+                rows,
+                t,
+                measured(*slot),
+            )
+        })
         .collect();
     frame.render_widget(Paragraph::new(lines), graphs);
 }
@@ -498,12 +491,7 @@ fn render_card_logs(frame: &mut Frame, logs: Rect, app: &App, e: &Entity) {
             .rev()
             .take(logs.height as usize)
             .rev()
-            .map(|l| {
-                Line::from(Span::styled(
-                    trim_line(l, logs.width),
-                    Style::default().fg(t.ink),
-                ))
-            })
+            .map(|l| log_line(l, logs.width, Style::default().fg(t.ink)))
             .collect(),
         _ if app.card_log_errors.contains_key(unit) || app.logs_open.as_deref() == Some(unit) => {
             vec![Line::from(Span::styled(
@@ -533,14 +521,20 @@ fn inset_x(area: Rect) -> Rect {
 }
 
 /// Ligne de journal coupée à la largeur du panneau, sans empiéter sur la cellule suivante.
-fn trim_line(line: &str, width: u16) -> String {
+/// La ligne entière ne se copie que quand elle déborde.
+fn trim_line(line: &str, width: u16) -> Cow<'_, str> {
     let limit = width as usize;
     if line.chars().count() <= limit {
-        return line.to_string();
+        return Cow::Borrowed(line);
     }
     let mut cut: String = line.chars().take(limit.saturating_sub(1)).collect();
     cut.push('…');
-    cut
+    Cow::Owned(cut)
+}
+
+/// Ligne de journal dans le style du thème, coupée à la largeur du panneau.
+fn log_line(line: &str, width: u16, style: Style) -> Line<'_> {
+    Line::from(Span::styled(trim_line(line, width), style))
 }
 
 /// Graphe en aire braille avec son étiquette : `height` rangées de points pour la série.
@@ -552,18 +546,22 @@ fn bar_block(
     t: &Theme,
     measured: bool,
 ) -> Vec<Line<'static>> {
+    // Label de la rangée : 5 colonnes, posées une seule fois (le haut de la rangée).
+    let label_span = |row: usize| {
+        Span::styled(
+            if row == 0 {
+                format!("{label:5}")
+            } else {
+                " ".repeat(5)
+            },
+            Style::default().fg(t.muted),
+        )
+    };
     if !measured {
         return (0..height.max(1))
             .map(|row| {
                 Line::from(vec![
-                    Span::styled(
-                        if row == 0 {
-                            format!("{label:5}")
-                        } else {
-                            " ".repeat(5)
-                        },
-                        Style::default().fg(t.muted),
-                    ),
+                    label_span(row),
                     Span::styled(
                         if row == 0 { "non mesuré" } else { "" },
                         Style::default().fg(t.muted),
@@ -575,7 +573,7 @@ fn bar_block(
     let rows = graph::bars(points, width, height, t);
     if rows.is_empty() {
         return vec![Line::from(vec![
-            Span::styled(format!("{label:5}"), Style::default().fg(t.muted)),
+            label_span(0),
             Span::styled("série en cours …", Style::default().fg(t.muted)),
         ])];
     }
@@ -583,41 +581,43 @@ fn bar_block(
         .enumerate()
         .map(|(row, (text, colors))| {
             Line::from(
-                std::iter::once(Span::styled(
-                    if row == 0 {
-                        format!("{label:5}")
-                    } else {
-                        " ".repeat(5)
-                    },
-                    Style::default().fg(t.muted),
-                ))
-                .chain(
-                    text.chars()
-                        .zip(colors)
-                        .map(|(c, col)| Span::styled(c.to_string(), Style::default().fg(col))),
-                )
-                .collect::<Vec<Span>>(),
+                std::iter::once(label_span(row))
+                    .chain(
+                        text.chars()
+                            .zip(colors)
+                            .map(|(c, col)| Span::styled(c.to_string(), Style::default().fg(col))),
+                    )
+                    .collect::<Vec<Span>>(),
             )
         })
         .collect()
+}
+
+/// Zone centrée d'une popup : son rectangle, vidé avant d'y peindre un cadre.
+fn popup(frame: &mut Frame, area: Rect, width: u16, height: u16) -> Rect {
+    let inner = Rect {
+        x: area.x + (area.width.saturating_sub(width)) / 2,
+        y: area.y + (area.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    };
+    Clear.render(inner, frame.buffer_mut());
+    inner
 }
 
 /// Zone de recherche-épinglage (`/`) : tous les services et containers de la machine, filtre tapé.
 /// `Entrée` épingle la ligne courante (`*` = déjà épinglé), `Échap` ferme.
 fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
-    let width = 64u16.min(area.width.saturating_sub(2));
-    let height = 16u16.min(area.height.saturating_sub(2));
-    let inner = Rect {
-        x: area.x + area.width.saturating_sub(width) / 2,
-        y: area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    };
-    Clear.render(inner, frame.buffer_mut());
+    let inner = popup(
+        frame,
+        area,
+        64u16.min(area.width.saturating_sub(2)),
+        16u16.min(area.height.saturating_sub(2)),
+    );
 
     let rows = app.picker_rows();
-    let visible = (height as usize).saturating_sub(3);
+    let visible = (inner.height as usize).saturating_sub(3);
     let start = (app.selected + 1).saturating_sub(visible);
     let mut lines: Vec<Line> = rows
         .iter()
@@ -690,9 +690,7 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
     ]));
     frame.render_widget(
         Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
+            panel()
                 .title(" rechercher et épingler ")
                 .title_style(Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
         ),
@@ -705,7 +703,7 @@ fn status_cell(e: &Entity) -> String {
     match &e.exit {
         None => format!("{:?}", e.status),
         Some(x) => {
-            let code = x.code.map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+            let code = x.code.map_or_else(|| "?".into(), |c| c.to_string());
             let oom = if x.oom_killed { " oom" } else { "" };
             format!("{:?} {code}{oom}", e.status)
         }
@@ -716,21 +714,20 @@ fn status_cell(e: &Entity) -> String {
 /// `n`/`N`). Jamais muet : « chargement … » ou la raison de l'échec.
 fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
-    let unit = app.logs_open.clone().unwrap_or_default();
+    let unit = app.logs_open.as_deref().unwrap_or("");
     let name = app
         .entities
         .iter()
         .find(|e| e.unit == unit)
         .map(|e| e.name.as_str())
-        .unwrap_or(&unit);
+        .unwrap_or(unit);
     let needle = app.log_query.to_lowercase();
-    let hits = app.log_matches().len();
     let total = app.log_lines.len();
     let height = area.height.saturating_sub(2) as usize;
-    let cells: Vec<(String, Style)> = match &app.log_error {
-        Some(reason) => vec![(reason.clone(), Style::default().fg(t.bad))],
+    let cells: Vec<(Cow<'_, str>, Style)> = match &app.log_error {
+        Some(reason) => vec![(Cow::Borrowed(reason), Style::default().fg(t.bad))],
         None if app.log_lines.is_empty() => vec![(
-            format!("chargement des logs de {name} …"),
+            Cow::Owned(format!("chargement des logs de {name} …")),
             Style::default().fg(t.muted),
         )],
         None => app
@@ -741,7 +738,7 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
             .map(|l| {
                 let hit = !needle.is_empty() && l.to_lowercase().contains(&needle);
                 (
-                    l.clone(),
+                    Cow::Borrowed(l.as_str()),
                     Style::default()
                         .fg(if hit { t.warn } else { t.ink })
                         .add_modifier(if hit {
@@ -756,29 +753,34 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
     let title = match (app.log_query.is_empty(), total) {
         (true, 0) => format!(" logs {name} "),
         (true, _) => format!(" logs {name} · ligne {}/{} ", app.log_scroll + 1, total),
-        (false, _) => format!(
-            " logs {name} · {} pour « {needle} » ",
-            if hits == 0 {
-                "aucune ligne".to_string()
-            } else {
-                hits.to_string()
-            }
-        ),
+        (false, _) => {
+            // Le compte des lignes portant la recherche ne se fait que quand elle est tapée.
+            let hits = app
+                .log_lines
+                .iter()
+                .filter(|l| l.to_lowercase().contains(&needle))
+                .count();
+            format!(
+                " logs {name} · {} pour « {needle} » ",
+                if hits == 0 {
+                    "aucune ligne".to_string()
+                } else {
+                    hits.to_string()
+                }
+            )
+        }
     };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .title(title);
+    let block = panel().title(title);
     let inner = inset_x(block.inner(area));
     let shown: Vec<Line> = cells
-        .into_iter()
-        .map(|(line, style)| Line::from(Span::styled(trim_line(&line, inner.width), style)))
+        .iter()
+        .map(|(line, style)| log_line(line, inner.width, *style))
         .collect();
     frame.render_widget(block, area);
     frame.render_widget(Paragraph::new(shown), inner);
 }
 
-pub const KEYS: [&str; 12] = [
+const KEYS: [&str; 12] = [
     "q quitter",
     "j k ↑↓ : rangée de cartes · h l ←→ : colonne",
     "g/G première/dernière carte",
@@ -818,7 +820,7 @@ fn render_help(frame: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(lines).alignment(Alignment::Center).block(
             Block::default()
                 .borders(Borders::ALL)
-                .style(Style::default().bg(Color::Black)),
+                .style(Style::default().bg(t.bg)),
         ),
         inner,
     );

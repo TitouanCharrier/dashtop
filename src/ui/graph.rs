@@ -20,7 +20,7 @@ pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(Stri
         return Vec::new();
     }
     let count = width * 2;
-    let max = points.iter().fold(0.0f64, |a, &b| a.max(b)).max(1.0);
+    let max = points.iter().fold(1.0f64, |a, &b| a.max(b));
     let start = points.len().saturating_sub(count);
     let series = &points[start..];
     let pct = |v: f64| v / max * 100.0;
@@ -44,21 +44,25 @@ pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(Stri
     let off = width - series.len().div_ceil(2);
     let mut grid = vec![vec![' '; width]; height];
     let mut cellmax = vec![0.0f64; width];
+    // Bandes de chaque rangée : bornes fixes, calculées une fois (pas par point ni par rangée).
+    let bands: Vec<(f64, f64)> = (0..height)
+        .map(|h| {
+            if height > 1 {
+                (
+                    (100.0 * (height - h) as f64 / height as f64).round(),
+                    (100.0 * (height - h - 1) as f64 / height as f64).round(),
+                )
+            } else {
+                (100.0, 0.0)
+            }
+        })
+        .collect();
     for (i, &p) in series.iter().enumerate() {
         let cur = pct(p);
         let cell = off + i / 2;
         cellmax[cell] = cellmax[cell].max(last.max(cur));
         for (h, line) in grid.iter_mut().enumerate() {
-            let high = if height > 1 {
-                (100.0 * (height - h) as f64 / height as f64).round()
-            } else {
-                100.0
-            };
-            let low = if height > 1 {
-                (100.0 * (height - h - 1) as f64 / height as f64).round()
-            } else {
-                0.0
-            };
+            let (high, low) = bands[h];
             line[cell] = BRAILLE[quant(last, high, low) * 5 + quant(cur, high, low)];
         }
         last = cur;

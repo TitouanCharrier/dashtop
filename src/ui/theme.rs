@@ -291,15 +291,12 @@ fn hue_arc(h1: f64, h2: f64, t: f64) -> f64 {
 /// Le terminal accepte-t-il les couleurs vraies ? `COLORTERM` est la convention ; sans lui,
 /// `TERM=dumb` et l'absence de `TERM` sont tenus pour 8 couleurs.
 fn supports_truecolor() -> bool {
-    match std::env::var("COLORTERM").as_deref() {
-        Ok("truecolor") | Ok("24bit") => return true,
-        Ok(_) => return false,
-        Err(_) => {}
-    }
-    match std::env::var("TERM").ok() {
-        None => false,
-        Some(t) => t != "dumb",
-    }
+    static TRUECOLOR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRUECOLOR.get_or_init(|| match std::env::var("COLORTERM").as_deref() {
+        Ok("truecolor" | "24bit") => true,
+        Ok(_) => false,
+        Err(_) => std::env::var("TERM").is_ok_and(|term| term != "dumb"),
+    })
 }
 
 /// RGB -> teinte (0..360), saturation (0..1), valeur (0..1).
