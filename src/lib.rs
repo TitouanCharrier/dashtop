@@ -231,17 +231,18 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
         // Carte agrandie : `j`/`k` parcourent les logs ; dans la grille, ils changent de carte.
         (KeyCode::Char('j') | KeyCode::Down, _) if app.detail => app.scroll_logs(1),
         (KeyCode::Char('k') | KeyCode::Up, _) if app.detail => app.scroll_logs(-1),
-        // Grille : ↑↓ sautent une rangée, soit les colonnes posées au rendu ; ←→ une carte.
-        (KeyCode::Char('j') | KeyCode::Down, _) => {
-            let cols = app.card_grid.get().0 as isize;
-            app.move_selection(cols)
+        // Grille posée en colonne : ↑↓ descendent d'une carte, ←→ sautent une colonne, soit les
+        // rangées posées au rendu.
+        (KeyCode::Char('j') | KeyCode::Down, _) => app.move_selection(1),
+        (KeyCode::Char('k') | KeyCode::Up, _) => app.move_selection(-1),
+        (KeyCode::Char('h') | KeyCode::Left, _) => {
+            let rows = app.card_grid.get().1 as isize;
+            app.move_selection(-rows)
         }
-        (KeyCode::Char('k') | KeyCode::Up, _) => {
-            let cols = app.card_grid.get().0 as isize;
-            app.move_selection(-cols)
+        (KeyCode::Char('l') | KeyCode::Right, _) => {
+            let rows = app.card_grid.get().1 as isize;
+            app.move_selection(rows)
         }
-        (KeyCode::Char('h') | KeyCode::Left, _) => app.move_selection(-1),
-        (KeyCode::Char('l') | KeyCode::Right, _) => app.move_selection(1),
         (KeyCode::Char('g'), KeyModifiers::NONE) | (KeyCode::PageUp, _) if app.detail => {
             app.jump_logs(false)
         }

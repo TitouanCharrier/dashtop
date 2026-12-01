@@ -19,8 +19,9 @@ pub struct App {
     pub theme: Theme,
     pub sort: crate::source::SortKey,
     pub selected: usize,
-    /// Colonnes et rangées de la grille, tels que le rendu les a posés : `j`/`k` sautent une rangée,
-    /// donc `card_grid.0` cartes. Le rendu seul connaît la zone des cartes, les touches viennent après.
+    /// Colonnes et rangées de la grille, tels que le rendu les a posés : les cartes se posent en
+    /// colonne, donc `h`/`l` sautent `card_grid.1` cartes. Le rendu seul connaît la zone des cartes,
+    /// les touches viennent après.
     pub card_grid: std::cell::Cell<(usize, usize)>,
     pub running: bool,
     /// Filtre saisi par `/`, porté sur le nom (insensible à la casse).
@@ -286,8 +287,9 @@ impl App {
             .map(|i| &self.entities[i])
     }
 
-    /// Changement de carte : `delta` cartes dans l'ordre d'épinglage. La grille est posée au rendu,
-    /// `j`/`k` donnent un pas d'une rangée (`card_grid.0` cartes), `h`/`l` un pas de 1.
+    /// Changement de carte : `delta` cartes dans l'ordre d'épinglage. La grille est posée au rendu
+    /// et les cartes se posent en colonne : `j`/`k` donnent un pas de 1, `h`/`l` un pas de
+    /// `card_grid.1` (une colonne).
     pub fn move_selection(&mut self, delta: isize) {
         let len = self.rows().len() as isize;
         if len == 0 {

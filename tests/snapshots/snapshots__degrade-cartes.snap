@@ -31,4 +31,4 @@ expression: render(&app)
 ║                                                                                                  ║
 ║                                                                                                  ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
-q quitter · ↑↓ rangée · ←→ carte · Entrée carte · s tri · t thème · ? aide
+q quitter · ↑↓ carte · ←→ colonne · Entrée carte · s tri · t thème · ? aide

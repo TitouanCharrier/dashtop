@@ -267,12 +267,15 @@ fn render_body(frame: &mut Frame, area: Rect, app: &App) {
 const CARD_MIN_W: u16 = 40;
 const CARD_MIN_H: u16 = 10;
 
-/// La page de la grille : le plus de colonnes et de rangées que la zone tient à la taille minimale.
-/// Les colonnes ne dépassent jamais le nombre de cartes : deux cartes restent côte à côte, une seule
-/// occupe toute la zone.
+/// La page de la grille : les **rangées d'abord** — la hauteur divisée par la taille minimale, bornée
+/// au nombre de cartes — puis les colonnes qu'il faut pour loger le reste, bornées à la largeur.
+/// Deux cartes se posent donc l'une sur l'autre à toute la largeur, pas côte à côte à la moitié.
 fn grid(area: Rect, cards: usize) -> (usize, usize) {
-    let cols = (area.width / CARD_MIN_W).max(1).min(cards.max(1) as u16) as usize;
-    (cols, (area.height / CARD_MIN_H).max(1) as usize)
+    let rows = (area.height / CARD_MIN_H).max(1).min(cards.max(1) as u16) as usize;
+    let cols = (area.width / CARD_MIN_W)
+        .max(1)
+        .min(cards.div_ceil(rows).max(1) as u16) as usize;
+    (cols, rows)
 }
 
 /// Les cartes épinglées, en grille et par pages : la page suit la carte sélectionnée, les flèches
@@ -320,17 +323,25 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
     let visible = &ranks[page * per_page..(page * per_page + per_page).min(ranks.len())];
     app.card_grid.set((cols, rows));
 
-    let lanes = Layout::vertical(vec![
-        Constraint::Min(CARD_MIN_H);
-        visible.len().div_ceil(cols)
-    ])
-    .split(area);
+    let lanes = Layout::vertical(vec![Constraint::Min(CARD_MIN_H); rows]).split(area);
+    let columns = Layout::horizontal(vec![Constraint::Min(CARD_MIN_W); cols]).split(area);
     let sel = ranks.get(app.selected).copied();
-    for (lane, row) in visible.chunks(cols).enumerate() {
-        let cells = Layout::horizontal(vec![Constraint::Min(CARD_MIN_W); cols]).split(lanes[lane]);
-        for (i, &idx) in row.iter().enumerate() {
-            render_card(frame, cells[i], app, idx, sel == Some(idx), false);
-        }
+    // Les cartes se posent en colonne : la carte suivante est en dessous de la précédente, la colonne
+    // d'après vient quand les rangées sont pleines.
+    for (i, &idx) in visible.iter().enumerate() {
+        let (col, lane) = (i / rows, i % rows);
+        render_card(
+            frame,
+            Rect {
+                height: lanes[lane].height,
+                y: lanes[lane].y,
+                ..columns[col]
+            },
+            app,
+            idx,
+            sel == Some(idx),
+            false,
+        );
     }
 
     if pages > 1 {
@@ -849,7 +860,7 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
 
 const KEYS: [&str; 12] = [
     "q quitter",
-    "j k ↑↓ : rangée de cartes · h l ←→ : colonne",
+    "j k ↑↓ : carte en dessous · h l ←→ : colonne",
     "g/G première/dernière carte · au-delà de la page, ↑↓ défile",
     "Entrée carte en grand · Échap la referme",
     "/ rechercher + épingler (Entrée), ordre figé à l'ouverture",
@@ -901,7 +912,7 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
     let mut lines = vec![if app.detail {
         "Entrée fermer · j/k ligne · g/G haut/bas · / chercher · n/N suit · h/l carte".to_string()
     } else {
-        "q quitter · ↑↓ rangée · ←→ carte · Entrée carte · s tri · t thème · ? aide".to_string()
+        "q quitter · ↑↓ carte · ←→ colonne · Entrée carte · s tri · t thème · ? aide".to_string()
     }];
     // Sélecteur de thème en direct : le nom courant et les autres, tant que `t` est pressé.
     if app.theme_notice {
@@ -1182,13 +1193,13 @@ mod tests {
         assert!(gap <= 3, "écart entre l'art et les compteurs : {gap}");
     }
 
-    /// La grille se règle sur la taille minimale de la carte (40 colonnes, 10 lignes), et ne prend
-    /// jamais plus de colonnes que de cartes : deux cartes restent côte à côte, une fenêtre plus
-    /// petite que la carte donne une colonne d'une rangée.
+    /// La grille se règle sur la taille minimale de la carte (40 colonnes, 10 lignes), en priorité en
+    /// rangées : deux cartes prennent toute la largeur, l'une sur l'autre. Une fenêtre plus petite que
+    /// la carte donne une colonne d'une rangée.
     #[test]
     fn la_grille_se_regle_sur_la_taille_minimale() {
         assert_eq!(grid(Rect::new(0, 0, 120, 30), 8), (3, 3));
-        assert_eq!(grid(Rect::new(0, 0, 120, 30), 2), (2, 3));
+        assert_eq!(grid(Rect::new(0, 0, 120, 30), 2), (1, 2));
         assert_eq!(grid(Rect::new(0, 0, 30, 6), 4), (1, 1));
     }
 

@@ -272,10 +272,11 @@ fn toutes_les_cles_de_v0_tombent() {
     assert!(!app.running, "q quitte");
 }
 
-/// Grille posée au rendu à 80 colonnes : deux colonnes de cartes, ↑↓ sautent une rangée (deux
-/// cartes), ←→ une carte.
+/// Grille posée au rendu à 80 colonnes sur 40 lignes : trois rangées dans la première colonne
+/// (`a b c`), la 4e carte en haut de la seconde (`d`). ↑↓ descendent d'une carte, ←→ sautent une
+/// colonne, soit les rangées posées au rendu.
 #[test]
-fn les_fleches_naviguent_par_rangee_et_par_colonne() {
+fn les_fleches_suivent_la_grille_posee_au_rendu() {
     let (tick_tx, _rx) = tokio::sync::mpsc::channel(1);
     let mut app = App::new();
     app.entities = ["a", "b", "c", "d"]
@@ -283,8 +284,12 @@ fn les_fleches_naviguent_par_rangee_et_par_colonne() {
         .map(|n| service(n, 1.0))
         .collect();
     app.pinned = app.entities.iter().map(|e| e.name.clone()).collect();
-    // Les flèches haut/bas suivent les colonnes que la fenêtre donne : la grille est posée au rendu.
-    let _ = screen(&app, 80, 24);
+    // La grille est posée par le rendu : les flèches viennent après, sur les colonnes de l'écran.
+    let s = screen(&app, 80, 40);
+    assert!(
+        s.contains("a") && s.contains("b") && s.contains("c") && s.contains("d"),
+        "quatre cartes tiennent en 80x40 : {s}"
+    );
     macro_rules! k {
         ($c:expr) => {
             dashtop::handle_key(&mut app, $c, KeyModifiers::NONE, &tick_tx)
@@ -292,11 +297,11 @@ fn les_fleches_naviguent_par_rangee_et_par_colonne() {
     }
 
     k!(KeyCode::Down);
-    assert_eq!(app.current().unwrap().name, "c", "↓ : la rangée du dessous");
+    assert_eq!(app.current().unwrap().name, "b", "↓ : la carte en dessous");
     k!(KeyCode::Right);
     assert_eq!(app.current().unwrap().name, "d", "→ : la colonne de droite");
     k!(KeyCode::Up);
-    assert_eq!(app.current().unwrap().name, "b", "↑ : la rangée du dessus");
+    assert_eq!(app.current().unwrap().name, "c", "↑ : la carte au-dessus");
     k!(KeyCode::Left);
     assert_eq!(app.current().unwrap().name, "a", "← : la colonne de gauche");
     k!(KeyCode::Char('k'));

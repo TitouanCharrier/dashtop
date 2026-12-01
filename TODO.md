@@ -131,11 +131,12 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 
 ## 12. Carte en grand, navigation et logs
 
-- [x] `↑↓` (`j`/`k`) sautent une **rangée** de cartes (la grille a autant de colonnes que la fenêtre
-      en tient), `←→` (`h`/`l`) une colonne : les flèches ne font plus la même chose que `h`/`l`
-- [x] Taille minimale d'une carte (40 colonnes, 10 lignes) et grille dynamique : la zone des cartes
-      détermine colonnes et rangées, et place le maximum de cartes ; ce qui ne tient pas suit la carte
-      sélectionnée, page par page, la dernière ligne de l'écran annonce la page
+- [x] `↑↓` (`j`/`k`) descendent d'**une carte**, `←→` (`h`/`l`) sautent une **colonne** (les rangées
+      posées au rendu) : les flèches suivent la géométrie de la grille, pas un pas fixe
+- [x] Taille minimale d'une carte (40 colonnes, 10 lignes) et grille dynamique **en priorité en
+      rangées** : la hauteur donne les rangées (bornées au nombre de cartes), la carte suivante se pose
+      en dessous à toute la largeur, les colonnes viennent après dans la limite de la largeur ; ce qui
+      ne tient pas suit la carte sélectionnée, page par page, la dernière ligne de l'écran annonce la page
 - [x] `Entrée` ouvre **la carte sélectionnée en grand** : les autres cartes sont effacées, le header est
       conservé, les graphes prennent 2 rangées par série ; `Entrée` ou `Échap` la referme
 - [x] Navigation dans les logs de la carte en grand : `j`/`k` ligne par ligne, `g`/`G` en haut / en bas du

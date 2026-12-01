@@ -96,7 +96,7 @@ Journal de dashtop : `$XDG_STATE_HOME/dashtop/dashtop.log`.
 
 ## Clés
 
-`q` quitter · `↑↓` (ou `j`/`k`) rangée de cartes · `←→` (ou `h`/`l`) colonne · `g`/`G`
+`q` quitter · `↑↓` (ou `j`/`k`) carte en dessous · `←→` (ou `h`/`l`) colonne · `g`/`G`
 première/dernière carte · `/` rechercher et épingler · `d` désépingle tout · `Entrée` épingle dans la
 recherche, ouvre la carte en grand · `Échap` ferme · `s` tri (l'ordre du prochain `/`) · `t` thème (le
 pied liste les thèmes tant que `t` est pressé) · `r` rafraîchir · `?` aide.
@@ -108,9 +108,12 @@ correspondance suivante et précédente, `h`/`l` changer de carte sans fermer, `
 ## Cartes épinglées
 
 Vue unique : les cartes épinglées, en grille dynamique — une carte ne descend pas sous 40 colonnes sur
-10 lignes, la zone des cartes donne les colonnes et les rangées, et place le maximum de cartes ; ce qui
-ne tient pas est sur la page suivante, la page suit la carte sélectionnée (`↑↓` pour la changer, `g`/`G`
-première et dernière), et le bas de l'écran l'annonce (`page 1/3 · 3 cartes sur 8`).
+10 lignes. La grille remplit les **rangées d'abord** : la hauteur donne le nombre de rangées, la carte
+suivante se pose en dessous de la précédente, à toute la largeur ; les colonnes viennent quand les
+rangées sont pleines, dans la limite de la largeur. Deux cartes sont donc l'une sur l'autre à pleine
+largeur, pas côte à côte à la moitié. Ce qui ne tient pas est sur la page suivante, la page suit la
+carte sélectionnée (`↑↓` pour la changer, `g`/`G` première et dernière), et le bas de l'écran l'annonce
+(`page 1/2 · 6 cartes sur 8`).
 
 `/` ouvre la zone de recherche avec tous les services et containers
 de la machine, le filtre se tape directement, `Entrée` épingle la ligne courante (`*` = déjà épinglé),
