@@ -120,7 +120,7 @@ l'ouverture suivante démarre dessus. Pas dans `config.toml` : celui-là s'écri
 touche jamais.
 
 ```
-┌ nginx · systemd · Running ────┐
+╭ nginx · systemd · Running ────╮
 │ █▄  █ cpu  12.5%  ram 35.0Mi │
 │ █▀▄ █ net non mesuré  pids 4  │
 │ █  ▀█ io  2.1Ki/s             │
@@ -129,8 +129,10 @@ touche jamais.
 │  io   ⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀ │
 │───────────────────────────────│
 │  nginx[8123]: worker process  │
-└───────────────────────────────┘
+╰───────────────────────────────╯
 ```
+
+Tous les cadres sont **arrondis** (`╭ ╮ ╰ ╯`), comme bashtop.
 
 L'ascii art d'une carte est **son nom entier** en demi-blocs (`▀ ▄ █`) : 5 points de large sur 6 de
 haut par signe, en 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa gauche

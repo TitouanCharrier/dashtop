@@ -12,7 +12,7 @@ use ratatui::{
     layout::{Alignment, Constraint, Layout, Position, Rect},
     style::{Color, Modifier, Style, Stylize},
     text::{Line, Span, Text},
-    widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget, Wrap},
     Frame,
 };
 
@@ -169,6 +169,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(vec![title, stats, proc, sources_line(app, t)]).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .title(format!(" {name} ")),
         ),
         area,
@@ -240,6 +241,7 @@ fn render_matrix(frame: &mut Frame, area: Rect, rows: &[(Color, String)], t: &Th
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .title(" dégradation ")
                 .title_style(Style::default().fg(t.warn)),
         ),
@@ -276,7 +278,12 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
                     Style::default().fg(t.muted),
                 )),
             ])
-            .block(Block::default().borders(Borders::ALL).title(" cartes ")),
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .title(" cartes "),
+            ),
             area,
         );
         return;
@@ -303,6 +310,7 @@ const STATS_W: usize = 31;
 fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
     Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(format!(" {} · {} · {} ", e.name, e.source, status_cell(e)))
         .title_style(
             Style::default()
@@ -649,6 +657,7 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .title(" rechercher et épingler ")
                 .title_style(Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
         ),
@@ -721,7 +730,10 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
             }
         ),
     };
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title(title);
     let inner = inset_x(block.inner(area));
     let shown: Vec<Line> = cells
         .into_iter()
@@ -1402,6 +1414,16 @@ mod tests {
         );
         assert_eq!(status_color(&t, Status::Exited), t.bad, "exited : rouge");
         assert_eq!(status_color(&t, Status::Failed), t.bad, "failed : rouge");
+    }
+
+    /// Cadres arrondis comme bashtop, dans la carte comme dans les panneaux.
+    #[test]
+    fn les_cadres_sont_arrondis() {
+        let app = app_epingle(&["nginx.service", "grafana"]);
+        let s = screen(&app, 120, 40);
+        for coin in ["╭", "╮", "╰", "╯"] {
+            assert!(s.contains(coin), "{coin} : {s}");
+        }
     }
 
     /// Une case libre entre la bordure et les logs : les lignes ne collent pas au cadre.

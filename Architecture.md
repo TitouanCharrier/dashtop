@@ -140,7 +140,8 @@ tokio::main
   d'épinglage. `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre
   tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
   vivent dans le processus, pas dans la config.
-- **Carte** : le nom s'affiche sans l'extension de l'unité (`nginx`), la clé des séries et des logs
+- **Carte** : cadre `BorderType::Rounded` (coins arrondis, comme bashtop), titre `nom · source · état`.
+  Le nom s'affiche sans l'extension de l'unité (`nginx`), la clé des séries et des logs
   est `unit` (unique : un service et un container peuvent porter le même nom). ASCII art = **le nom entier** en demi-blocs (`▀ ▄ █`), 5 colonnes sur 3 rangées par signe
   (5 points de large sur 6 de haut), une case de marge à sa gauche, coupé à la dernière signe complète
   de la largeur — tracés à la main d'après `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL ; case 16 de
