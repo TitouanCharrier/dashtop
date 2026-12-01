@@ -235,9 +235,15 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
         // Carte agrandie : `j`/`k` parcourent les logs ; dans la grille, ils changent de carte.
         (KeyCode::Char('j') | KeyCode::Down, _) if app.detail => app.scroll_logs(1),
         (KeyCode::Char('k') | KeyCode::Up, _) if app.detail => app.scroll_logs(-1),
-        // Grille, 2 colonnes : ↑↓ sautent une rangée (deux cartes), ←→ une colonne.
-        (KeyCode::Char('j') | KeyCode::Down, _) => app.move_selection(2),
-        (KeyCode::Char('k') | KeyCode::Up, _) => app.move_selection(-2),
+        // Grille : ↑↓ sautent une rangée, soit les colonnes posées au rendu ; ←→ une carte.
+        (KeyCode::Char('j') | KeyCode::Down, _) => {
+            let cols = app.card_grid.get().0 as isize;
+            app.move_selection(cols)
+        }
+        (KeyCode::Char('k') | KeyCode::Up, _) => {
+            let cols = app.card_grid.get().0 as isize;
+            app.move_selection(-cols)
+        }
         (KeyCode::Char('h') | KeyCode::Left, _) => app.move_selection(-1),
         (KeyCode::Char('l') | KeyCode::Right, _) => app.move_selection(1),
         (KeyCode::Char('g'), KeyModifiers::NONE) | (KeyCode::PageUp, _) if app.detail => {

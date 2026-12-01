@@ -8,7 +8,8 @@ use crate::source::{sort_entities, Entity, SourceStatus};
 use crate::ui::theme::{self, Theme};
 
 pub const SERIES_LEN: usize = 300;
-/// Cartes épinglées sur l'écran d'accueil : au-delà, l'écran ne tient plus en 2 colonnes.
+/// Cartes épinglées sur l'écran d'accueil : la grille en affiche le maximum et défile par pages,
+/// la borne reste nette à l'écran (`8 cartes maximum`).
 pub const PINS_MAX: usize = 8;
 
 #[derive(Debug)]
@@ -21,6 +22,9 @@ pub struct App {
     pub theme: Theme,
     pub sort: crate::source::SortKey,
     pub selected: usize,
+    /// Colonnes et rangées de la grille, tels que le rendu les a posés : `j`/`k` sautent une rangée,
+    /// donc `card_grid.0` cartes. Le rendu seul connaît la zone des cartes, les touches viennent après.
+    pub card_grid: std::cell::Cell<(usize, usize)>,
     pub running: bool,
     /// Filtre saisi par `/`, porté sur le nom (insensible à la casse).
     pub filter: String,
@@ -87,6 +91,7 @@ impl App {
             theme: Theme::default(),
             sort: crate::source::SortKey::Cpu,
             selected: 0,
+            card_grid: std::cell::Cell::new((1, 1)),
             running: true,
             filter: String::new(),
             filtering: false,
@@ -253,8 +258,8 @@ impl App {
             .map(|i| &self.entities[i])
     }
 
-    /// Changement de carte : `delta` cartes dans l'ordre d'épinglage. La grille a deux colonnes,
-    /// `j`/`k` donnent donc un pas de 2 (rangée), `h`/`l` un pas de 1 (colonne).
+    /// Changement de carte : `delta` cartes dans l'ordre d'épinglage. La grille est posée au rendu,
+    /// `j`/`k` donnent un pas d'une rangée (`card_grid.0` cartes), `h`/`l` un pas de 1.
     pub fn move_selection(&mut self, delta: isize) {
         let len = self.rows().len() as isize;
         if len == 0 {

@@ -86,7 +86,8 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 
 - [x] `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre tapé,
       flèches, `Entrée` épingle (8 cartes max, refus affiché à l'écran), `Échap` ferme
-- [x] Écran d'accueil (`h`, écran de départ) : les cartes épinglées en deux colonnes, dans l'ordre
+- [x] Écran d'accueil (`h`, écran de départ) : les cartes épinglées en grille (deux colonnes à 80
+      colonnes), dans l'ordre
       d'épinglage ; `d` vide l'accueil ; une entité épinglée qui part laisse sa carte partir — `h` et la
       liste retirés au bloc 10, l'accueil est devenu le seul écran
 - [x] Carte : ascii art = la première lettre du nom en points braille, 3 cellules sur 2 (case 16,
@@ -127,8 +128,11 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 
 ## 12. Carte en grand, navigation et logs
 
-- [x] `↑↓` (`j`/`k`) sautent une **rangée** de cartes (la grille a deux colonnes), `←→` (`h`/`l`) une
-      colonne : les flèches ne font plus la même chose que `h`/`l`
+- [x] `↑↓` (`j`/`k`) sautent une **rangée** de cartes (la grille a autant de colonnes que la fenêtre
+      en tient), `←→` (`h`/`l`) une colonne : les flèches ne font plus la même chose que `h`/`l`
+- [x] Taille minimale d'une carte (40 colonnes, 10 lignes) et grille dynamique : la zone des cartes
+      détermine colonnes et rangées, et place le maximum de cartes ; ce qui ne tient pas suit la carte
+      sélectionnée, page par page, la dernière ligne de l'écran annonce la page
 - [x] `Entrée` ouvre **la carte sélectionnée en grand** : les autres cartes sont effacées, le header est
       conservé, les graphes prennent 2 rangées par série ; `Entrée` ou `Échap` la referme
 - [x] Navigation dans les logs de la carte en grand : `j`/`k` ligne par ligne, `g`/`G` en haut / en bas du

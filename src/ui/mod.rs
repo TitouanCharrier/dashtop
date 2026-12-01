@@ -261,7 +261,22 @@ fn render_body(frame: &mut Frame, area: Rect, app: &App) {
     }
 }
 
-/// Les cartes épinglées, deux colonnes, dans l'ordre d'épinglage.
+/// Taille minimale d'une carte : 40 colonnes (l'art du nom et les compteurs cpu/ram/up), 10 lignes
+/// (tête de trois rangées, trois graphes d'une rangée, règle, une ligne de log, les deux bordures).
+/// En dessous, `render_card` ne peint que le cadre.
+const CARD_MIN_W: u16 = 40;
+const CARD_MIN_H: u16 = 10;
+
+/// La page de la grille : le plus de colonnes et de rangées que la zone tient à la taille minimale.
+/// Les colonnes ne dépassent jamais le nombre de cartes : deux cartes restent côte à côte, une seule
+/// occupe toute la zone.
+fn grid(area: Rect, cards: usize) -> (usize, usize) {
+    let cols = (area.width / CARD_MIN_W).max(1).min(cards.max(1) as u16) as usize;
+    (cols, (area.height / CARD_MIN_H).max(1) as usize)
+}
+
+/// Les cartes épinglées, en grille et par pages : la page suit la carte sélectionnée, les flèches
+/// amènent la suivante. La dernière ligne le dit quand il y a plus d'une page.
 fn render_home(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     let ranks = app.rows();
@@ -286,14 +301,57 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
         );
         return;
     }
-    let lanes = Layout::vertical(vec![Constraint::Min(10); ranks.len().div_ceil(2)]).split(area);
+
+    let (mut cols, mut rows) = grid(area, ranks.len());
+    // Plus d'une page : la ligne qui le dit coûte une rangée de cartes.
+    let area = if ranks.len() > cols * rows {
+        let shrunk = Rect {
+            height: area.height.saturating_sub(1),
+            ..area
+        };
+        (cols, rows) = grid(shrunk, ranks.len());
+        shrunk
+    } else {
+        area
+    };
+    let per_page = cols * rows;
+    let pages = ranks.len().div_ceil(per_page);
+    let page = (app.selected / per_page).min(pages - 1);
+    let visible = &ranks[page * per_page..(page * per_page + per_page).min(ranks.len())];
+    app.card_grid.set((cols, rows));
+
+    let lanes = Layout::vertical(vec![
+        Constraint::Min(CARD_MIN_H);
+        visible.len().div_ceil(cols)
+    ])
+    .split(area);
     let sel = ranks.get(app.selected).copied();
-    for (lane, pair) in ranks.chunks(2).enumerate() {
-        let cols =
-            Layout::horizontal(pair.iter().map(|_| Constraint::Percentage(50))).split(lanes[lane]);
-        for (i, &idx) in pair.iter().enumerate() {
-            render_card(frame, cols[i], app, idx, sel == Some(idx), false);
+    for (lane, row) in visible.chunks(cols).enumerate() {
+        let cells = Layout::horizontal(vec![Constraint::Min(CARD_MIN_W); cols]).split(lanes[lane]);
+        for (i, &idx) in row.iter().enumerate() {
+            render_card(frame, cells[i], app, idx, sel == Some(idx), false);
         }
+    }
+
+    if pages > 1 {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                format!(
+                    "page {}/{} · {} cartes sur {} · ↑↓ défile, g et G première et dernière",
+                    page + 1,
+                    pages,
+                    visible.len(),
+                    ranks.len()
+                ),
+                Style::default().fg(t.muted),
+            ))),
+            Rect {
+                // `Rect::bottom()` est exclusif : la ligne réservée sous les cartes.
+                y: area.bottom(),
+                height: 1,
+                ..area
+            },
+        );
     }
 }
 
@@ -1130,6 +1188,16 @@ mod tests {
         assert!(art_w > 10, "l'art du nom occupe sa place : {line}");
         let gap = head.chars().count() - art_w;
         assert!(gap <= 3, "écart entre l'art et les compteurs : {gap}");
+    }
+
+    /// La grille se règle sur la taille minimale de la carte (40 colonnes, 10 lignes), et ne prend
+    /// jamais plus de colonnes que de cartes : deux cartes restent côte à côte, une fenêtre plus
+    /// petite que la carte donne une colonne d'une rangée.
+    #[test]
+    fn la_grille_se_regle_sur_la_taille_minimale() {
+        assert_eq!(grid(Rect::new(0, 0, 120, 30), 8), (3, 3));
+        assert_eq!(grid(Rect::new(0, 0, 120, 30), 2), (2, 3));
+        assert_eq!(grid(Rect::new(0, 0, 30, 6), 4), (1, 1));
     }
 
     /// Une règle de traits sépare les graphes des logs, dans la carte comme en carte agrandie.

@@ -272,7 +272,8 @@ fn toutes_les_cles_de_v0_tombent() {
     assert!(!app.running, "q quitte");
 }
 
-/// Grille de deux colonnes : ↑↓ sautent une rangée (deux cartes), ←→ une colonne.
+/// Grille posée au rendu à 80 colonnes : deux colonnes de cartes, ↑↓ sautent une rangée (deux
+/// cartes), ←→ une carte.
 #[test]
 fn les_fleches_naviguent_par_rangee_et_par_colonne() {
     let (tick_tx, _rx) = tokio::sync::mpsc::channel(1);
@@ -282,6 +283,8 @@ fn les_fleches_naviguent_par_rangee_et_par_colonne() {
         .map(|n| service(n, 1.0))
         .collect();
     app.pinned = app.entities.iter().map(|e| e.name.clone()).collect();
+    // Les flèches haut/bas suivent les colonnes que la fenêtre donne : la grille est posée au rendu.
+    let _ = screen(&app, 80, 24);
     macro_rules! k {
         ($c:expr) => {
             dashtop::handle_key(&mut app, $c, KeyModifiers::NONE, &tick_tx)
@@ -302,6 +305,39 @@ fn les_fleches_naviguent_par_rangee_et_par_colonne() {
         "a",
         "k ne remonte jamais avant la première carte"
     );
+}
+
+/// Grille à la taille minimale (40 colonnes, 10 lignes) : une fenêtre de 120 sur 24 tient trois
+/// colonnes d'une rangée. Les cartes de trop suivent la carte sélectionnée, la dernière ligne de
+/// l'écran annonce la page.
+#[test]
+fn la_grille_place_le_maximum_de_cartes_et_defile() {
+    let mut app = App::new();
+    app.entities = (0..8).map(|i| service(&format!("s{i}"), 1.0)).collect();
+    app.pinned = app.entities.iter().map(|e| e.name.clone()).collect();
+
+    let s = screen(&app, 120, 24);
+    assert!(
+        s.contains("s0") && s.contains("s1") && s.contains("s2"),
+        "trois colonnes tiennent à 120 colonnes : {s}"
+    );
+    assert!(
+        !s.contains("s3"),
+        "la 4e carte est sur la page suivante : {s}"
+    );
+    assert!(s.contains("page 1/3"), "{s}");
+
+    app.selected = 7;
+    let s = screen(&app, 120, 24);
+    assert!(
+        s.contains("s6") && s.contains("s7"),
+        "la page de la carte 8 : {s}"
+    );
+    assert!(
+        !s.contains("s5"),
+        "la page précédente n'est pas peinte : {s}"
+    );
+    assert!(s.contains("page 3/3"), "{s}");
 }
 
 /// Les vraies sources (systemd + docker + podman) dans le vrai collecteur, rendues sur un écran de
