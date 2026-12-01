@@ -165,10 +165,7 @@ inputs.dashtop.url = "github:titouan/dashtop";   # ou "git+file:///chemin/vers/d
 {
   imports = [ inputs.dashtop.nixosModules.default ];
   services.dashtop = {
-    enable = true;                              # service d'export JSON + user/group
     package = inputs.dashtop.packages.x86_64-linux.dashtop;   # OBLIGATOIRE : pkgs.dashtop n'existe pas
-    interval = 30;
-    logFile = "/var/lib/dashtop/snapshots.jsonl";
     stylix = true;                              # palette Stylix comme thème (défaut : false)
   };
   # Logs du journal + socket Docker : les deux portes qui amputent l'affichage sans ces groupes.
@@ -177,10 +174,10 @@ inputs.dashtop.url = "github:titouan/dashtop";   # ou "git+file:///chemin/vers/d
 }
 ```
 
-Le module crée l'utilisateur `dashtop` (groupes `dashtop`, `systemd-journal`, `docker`) et un service
-qui écrit un échantillon `--json` par intervalle — c'est une boucle `while`/`sleep` dans l'unité,
-`dashtop --json` restant un seul échantillon. Le service apparaît donc dans son propre tableau. Le TUI lui-même se lance à la main, le module met le
-binaire dans `environment.systemPackages` dès que `enable` ou `stylix` est vrai.
+Le module n'apporte **que le thème** : `stylix = true` écrit `/etc/dashtop/config.toml` et met le
+binaire dans le PATH. Pas de daemon, pas d'utilisateur `dashtop`, pas de `logFile` : le TUI se lance à
+la main, et l'export horodaté se demande à la main (`dashtop --json` dans un cron, un script, un
+`watch`).
 
 ### Thème Stylix
 
@@ -193,7 +190,7 @@ binaire dans `environment.systemPackages` dès que `enable` ou `stylix` est vrai
   stylix.base16Scheme = "${pkgs.base16-schemes}/share/themes/gruvbox-dark-hard.yaml";
 
   services.dashtop = {
-    stylix = true;        # suffit à lui seul pour thémer le TUI, pas besoin du service d'export
+    stylix = true;        # suffit à lui seul pour thémer le TUI
     package = inputs.dashtop.packages.x86_64-linux.dashtop;   # stylix met le binaire dans le PATH
   };
 }

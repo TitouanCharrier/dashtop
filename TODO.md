@@ -74,7 +74,8 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
       `cargo-zigbuild` à installer) en CI
 - [ ] CI : fmt + clippy `-D warnings` + nextest + snapshot
 - [x] `--json` (export pour scripter)
-- [x] Module NixOS (service + user/group)
+- [x] Module NixOS (service + user/group) — retiré sur demande : le module ne fait que le thème
+      (`stylix`, binaire dans le PATH), aucun service systemd et aucun utilisateur dédié
 - [x] Thème `stylix` : le module NixOS écrit `/etc/dashtop/config.toml` depuis `config.lib.stylix.colors`
       (fond, texte, accent, sélection, vert/jaune/rouge), config système lue en repli de `$XDG_CONFIG_HOME`,
       fichier produit vérifié en CI (`checks.stylix` = `cmp` des fixtures de la config)

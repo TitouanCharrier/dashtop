@@ -264,10 +264,10 @@ Pas de plugin system, pas de DB, pas de telemetry.
 - CI : `.github/workflows/ci.yml` = `nix develop -c just check` (fmt + clippy `-D warnings` +
   nextest, snapshots `insta` compris), puis build des deux binaires musl et contrôle
   `file … | grep "statically linked"`, artifacts publiés.
-- NixOS : `nixosModules.default` (`nixos-module.nix`) = option `services.dashtop`
-  (`enable`, `package`, `interval`, `logFile`), utilisateur/groupe `dashtop`, membres de
-  `systemd-journal` (et `docker` seulement si le module Docker est activé), service qui écrit un
-  échantillon `--json` par intervalle. Le TUI se lance à la main.
+- NixOS : `nixosModules.default` (`nixos-module.nix`) = option `services.dashtop` (`package`,
+  `stylix`) : palette Stylix écrite dans `/etc/dashtop/config.toml` + binaire dans le PATH.
+  **Aucun service systemd, aucun utilisateur dédié** : le TUI se lance à la main, l'export se demande
+  à la main (`dashtop --json`).
 - README : install, groupes requis (`docker`, `wheel`/`systemd-journal`), export `--json`,
   limites connues.
 
