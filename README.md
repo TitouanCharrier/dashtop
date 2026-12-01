@@ -173,7 +173,10 @@ Le module n'existe pas dans nixpkgs : il vient du flake. Tester sans installer :
 
 ```nix
 # flake.nix de la machine
-inputs.dashtop.url = "github:titouan/dashtop";   # ou "git+file:///chemin/vers/dashtop" (arbre propre)
+inputs.dashtop.url = "github:TitouanCharrier/dashtop";   # ou "git+file:///chemin/vers/dashtop" (arbre propre)
+# `github:…` = shorthand de `git+https://…`. **Pas** `https://github.com/TitouanCharrier/dashtop` :
+# une URL https est téléchargée comme une archive, Nix reçoit la page HTML de GitHub et refuse
+# (« Failed to open archive (Unrecognized archive format) »).
 
 # configuration
 { inputs, config, lib, ... }:
