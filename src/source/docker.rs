@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use bollard::container::{ListContainersOptions, Stats, StatsOptions};
 use bollard::models::{ContainerInspectResponse, ContainerSummary, EventMessage};
@@ -13,7 +13,7 @@ use bollard::Docker;
 use futures::{StreamExt, TryStreamExt};
 
 use crate::cgroup::{self, CgroupStats};
-use crate::source::{Entity, ExitInfo, Kind, Sample, Source, SourceStatus, Status};
+use crate::source::{exit_of, lock, now_secs, Entity, Kind, Sample, Source, SourceStatus, Status};
 
 pub const DOCKER_SOCKET: &str = "/var/run/docker.sock";
 pub const PODMAN_SOCKET: &str = "/run/podman/podman.sock";
@@ -50,7 +50,7 @@ impl DockerSource {
     /// `connect_with_socket` échoue dès que le socket est absent : c'est le chemin normal d'une
     /// machine sans Docker, ou d'un utilisateur hors du groupe `docker`.
     fn client(&self) -> Result<Docker, String> {
-        let mut guard = self.client.lock().unwrap();
+        let mut guard = lock(&self.client);
         if let Some(d) = guard.clone() {
             return Ok(d);
         }
@@ -65,7 +65,7 @@ impl DockerSource {
     }
 
     fn set_status(&self, s: SourceStatus) {
-        *self.status.lock().unwrap() = s;
+        *lock(&self.status) = s;
     }
 
     /// La raison affichée doit se réparer : le socket de Podman n'est pas celui de Docker.
@@ -84,7 +84,7 @@ impl Source for DockerSource {
     }
 
     fn status(&self) -> SourceStatus {
-        self.status.lock().unwrap().clone()
+        lock(&self.status).clone()
     }
 
     fn sample(&self) -> Sample<'_> {
@@ -93,8 +93,7 @@ impl Source for DockerSource {
                 Ok(d) => d,
                 Err(reason) => {
                     self.set_status(SourceStatus::Unavailable(format!(
-                        "{}{}",
-                        reason,
+                        "{reason}{}",
                         self.hint()
                     )));
                     return Vec::new();
@@ -110,9 +109,8 @@ impl Source for DockerSource {
                 Ok(l) => l,
                 Err(e) => {
                     self.set_status(SourceStatus::Unavailable(format!(
-                        "{} : {}{}",
+                        "{} : {e}{}",
                         self.socket.display(),
-                        e,
                         self.hint()
                     )));
                     return Vec::new();
@@ -149,7 +147,7 @@ impl Source for DockerSource {
                             // Une seule fois par container : podman ne renvoie pas les champs
                             // Docker de `stats` (`read` absent), l'échec est donc permanent et
                             // remplissait le journal à chaque tick.
-                            if self.warned.lock().unwrap().insert(id.clone()) {
+                            if lock(&self.warned).insert(id.clone()) {
                                 tracing::warn!(%id, "stats : {e} → réseau et écriture non mesurés");
                             }
                             None
@@ -163,9 +161,8 @@ impl Source for DockerSource {
 
             // Les containers morts et supprimés ne sont plus dans `list_containers` : le flux
             // d'événements est ce qui les ramène sur une carte.
-            let present: HashSet<String> = out.iter().map(|e| e.unit.clone()).collect();
             for e in event_entities(&docker, self.name).await {
-                if !present.contains(&e.unit) {
+                if !out.iter().any(|known| known.unit == e.unit) {
                     out.push(e);
                 }
             }
@@ -182,17 +179,11 @@ impl Source for DockerSource {
 /// Flux `events` borné : `die`, `oom`, `kill` sur la fenêtre des 60 dernières secondes.
 /// Le flux est fini (`until` = maintenant), il se termine avec la requête.
 async fn event_entities(docker: &Docker, source: &'static str) -> Vec<Entity> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let now = now_secs();
     let mut filters: HashMap<String, Vec<String>> = HashMap::new();
     filters.insert(
         "event".into(),
-        ["die", "oom", "kill"]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
+        vec!["die".into(), "oom".into(), "kill".into()],
     );
     filters.insert("type".into(), vec!["container".to_string()]);
 
@@ -223,29 +214,33 @@ fn incident(ev: &EventMessage, source: &'static str) -> Option<Entity> {
     let actor = ev.actor.as_ref()?;
     let id = actor.id.as_ref()?;
     let action = ev.action.as_deref().unwrap_or("die");
-    let attrs = actor.attributes.clone().unwrap_or_default();
+    let attrs = actor.attributes.as_ref();
+    let status = if action == "oom" {
+        Status::Failed
+    } else {
+        Status::Exited
+    };
     Some(Entity {
         kind: Kind::Container,
         name: attrs
-            .get("name")
+            .and_then(|m| m.get("name"))
             .cloned()
             .unwrap_or_else(|| id.chars().take(12).collect()),
         unit: id.clone(),
-        status: if action == "oom" {
-            Status::Failed
-        } else {
-            Status::Exited
-        },
+        status,
         cpu_pct: 0.0,
         cpu_usage_usec: 0,
         mem_bytes: 0,
         uptime: None,
         restarts: 0,
-        exit: Some(ExitInfo {
-            code: attrs.get("exitCode").and_then(|c| c.parse().ok()),
-            oom_killed: action == "oom",
-            finished: None,
-        }),
+        exit: exit_of(
+            status,
+            attrs
+                .and_then(|m| m.get("exitCode"))
+                .and_then(|c| c.parse().ok()),
+            action == "oom",
+            None,
+        ),
         pids: 0,
         net_bytes: None,
         write_bytes: None,
@@ -286,8 +281,9 @@ fn uptime(created: Option<i64>, running: bool) -> Option<Duration> {
         return None;
     }
     let created = created.filter(|c| *c > 0)?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-    Some(Duration::from_secs(now.saturating_sub(created) as u64))
+    Some(Duration::from_secs(
+        now_secs().saturating_sub(created) as u64
+    ))
 }
 
 /// Réseau cumulatif (rx + tx, toutes interfaces) et écriture disque cumulative du container.
@@ -302,11 +298,7 @@ fn net_bytes(api: Option<&Stats>) -> Option<u64> {
 }
 
 fn write_bytes(api: Option<&Stats>) -> Option<u64> {
-    let entries = api?
-        .blkio_stats
-        .io_service_bytes_recursive
-        .as_ref()?
-        .clone();
+    let entries = api?.blkio_stats.io_service_bytes_recursive.as_deref()?;
     let mut total = 0u64;
     for e in entries.iter().filter(|e| e.op == "Write") {
         total += e.value;
@@ -333,21 +325,22 @@ pub fn entity(
     let state = summary.state.clone().unwrap_or_default();
     let status = status_of(&state);
     let state_ref = inspect.state.as_ref();
-    let exit = matches!(status, Status::Exited | Status::Failed).then(|| ExitInfo {
-        code: state_ref.and_then(|s| s.exit_code).map(|c| c as i32),
-        oom_killed: state_ref.and_then(|s| s.oom_killed).unwrap_or(false),
-        finished: state_ref
+    let exit = exit_of(
+        status,
+        state_ref.and_then(|s| s.exit_code).map(|c| c as i32),
+        state_ref.and_then(|s| s.oom_killed).unwrap_or(false),
+        state_ref
             .and_then(|s| s.finished_at.clone())
             .filter(|s| !s.is_empty() && s != "0001-01-01T00:00:00Z"),
-    });
+    );
 
     Entity {
         kind: Kind::Container,
         name,
         unit: id,
         status,
-        cpu_pct: api.map(cpu_percent).unwrap_or(0.0),
-        cpu_usage_usec: cgroup.map(|s| s.cpu_usage_usec).unwrap_or(0),
+        cpu_pct: api.map_or(0.0, cpu_percent),
+        cpu_usage_usec: cgroup.map_or(0, |s| s.cpu_usage_usec),
         mem_bytes: cgroup
             .map(|s| s.mem_bytes)
             .or_else(|| api.and_then(|s| s.memory_stats.usage))
@@ -364,13 +357,12 @@ pub fn entity(
             .and_then(|s| s.write_bytes)
             .or_else(|| write_bytes(api)),
         labels: {
+            // Seules les clés sont affichées : la carte ne copie pas toute la table d'étiquettes.
             let mut keys: Vec<String> = summary
                 .labels
-                .clone()
-                .unwrap_or_default()
-                .keys()
-                .cloned()
-                .collect();
+                .as_ref()
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
             keys.sort();
             keys
         },

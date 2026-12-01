@@ -54,7 +54,7 @@ fn self_proc() -> (f64, u64, u64, String) {
     // Les 2 premiers champs sont `pid (comm)` : la commande peut contenir des espaces et des
     // parenthèses, on coupe après la dernière.
     let fields: Vec<&str> = match stat.rfind(')') {
-        Some(i) => stat[i + 2..].split(' ').collect(),
+        Some(i) => stat.get(i + 2..).unwrap_or_default().split(' ').collect(),
         None => Vec::new(),
     };
     // Numérotation de proc(5) : utime 14e, stime 15e, num_threads 20e, starttime 22e champ.
@@ -81,15 +81,16 @@ fn self_proc() -> (f64, u64, u64, String) {
 
 /// Le `System` vit dans le collecteur entre les tours : un pourcentage CPU a besoin de la
 /// mesure précédente, comme le delta du collecteur pour les entités.
-pub fn init() -> (System, String) {
-    (
-        System::new_with_specifics(
-            RefreshKind::nothing()
-                .with_cpu(CpuRefreshKind::nothing().with_cpu_usage())
-                .with_memory(MemoryRefreshKind::nothing().with_ram().with_swap()),
-        ),
-        hostname(),
+pub fn system() -> System {
+    System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_cpu(CpuRefreshKind::nothing().with_cpu_usage())
+            .with_memory(MemoryRefreshKind::nothing().with_ram().with_swap()),
     )
+}
+
+pub fn init() -> (System, String) {
+    (system(), hostname())
 }
 
 pub fn sample(system: &mut System, name: &str) -> Host {

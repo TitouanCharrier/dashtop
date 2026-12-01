@@ -89,10 +89,6 @@ fn uid_from_runtime_dir(dir: Option<&std::ffi::OsStr>) -> Option<u32> {
         .and_then(|tail| tail.to_string_lossy().parse().ok())
 }
 
-pub fn locate(candidates: Vec<PathBuf>) -> Option<PathBuf> {
-    candidates.into_iter().find(|p| p.is_dir())
-}
-
 /// `cpu.stat` : `usage_usec 12345` (+ user_usec/system_usec, ignorés).
 fn parse_usage_usec(text: &str) -> Option<u64> {
     text.lines().find_map(|line| {
@@ -143,9 +139,12 @@ pub fn read_stats(dir: &Path) -> Option<CgroupStats> {
     })
 }
 
-/// Convenience : localise puis lit.
+/// Le premier emplacement qui existe, puis sa lecture : `None` si aucun cgroup ne correspond.
 pub fn stats_for(candidates: Vec<PathBuf>) -> Option<CgroupStats> {
-    locate(candidates).and_then(|dir| read_stats(&dir))
+    candidates
+        .into_iter()
+        .find(|p| p.is_dir())
+        .and_then(|dir| read_stats(&dir))
 }
 
 const USER_HZ: u64 = 100;
@@ -167,22 +166,11 @@ pub fn proc_stats(proc_root: &Path, pid: u32) -> Option<CgroupStats> {
     let ticks = parse_ticks(&std::fs::read_to_string(dir.join("stat")).ok()?)?;
     // `write_bytes` + `cancelled_write_bytes` : l'annulé compte pour moins d'écriture.
     let io = std::fs::read_to_string(dir.join("io")).ok();
+    // `write_bytes` - `cancelled_write_bytes` : l'annulé compte pour moins d'écriture.
     let write_bytes = io.as_deref().and_then(|text| {
-        let mut write = 0u64;
-        let mut cancelled = 0u64;
-        let mut found = false;
-        for line in text.lines() {
-            let mut it = line.split_whitespace();
-            match (it.next(), it.next()) {
-                (Some("write_bytes"), Some(v)) => {
-                    write = v.parse().unwrap_or(0);
-                    found = true;
-                }
-                (Some("cancelled_write_bytes"), Some(v)) => cancelled = v.parse().unwrap_or(0),
-                _ => {}
-            }
-        }
-        found.then_some(write.saturating_sub(cancelled))
+        let write = sum_pairs(text, "write_bytes")?;
+        let cancelled = sum_pairs(text, "cancelled_write_bytes").unwrap_or(0);
+        Some(write.saturating_sub(cancelled))
     });
     Some(CgroupStats {
         mem_bytes: rss_kb * 1024,
@@ -190,6 +178,23 @@ pub fn proc_stats(proc_root: &Path, pid: u32) -> Option<CgroupStats> {
         pids: 1,
         write_bytes,
     })
+}
+
+/// Somme des valeurs de `key` dans un fichier « clé valeur » par ligne (`/proc/<pid>/io`).
+/// Une valeur qui ne se lit pas donne `None` : rien n'est compté à moitié.
+fn sum_pairs(text: &str, key: &str) -> Option<u64> {
+    let mut total = 0u64;
+    let mut found = false;
+    for line in text.lines() {
+        let mut it = line.split_whitespace();
+        if let (Some(k), Some(v)) = (it.next(), it.next()) {
+            if k == key {
+                total += v.parse::<u64>().ok()?;
+                found = true;
+            }
+        }
+    }
+    found.then_some(total)
 }
 
 /// `utime` (champ 14) et `stime` (champ 15) de `/proc/<pid>/stat`, en ticks.

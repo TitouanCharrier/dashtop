@@ -5,6 +5,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+use std::sync::Mutex;
+
 use serde::{Deserialize, Serialize};
 
 pub mod docker;
@@ -79,6 +81,40 @@ impl SourceStatus {
 
 pub type Sample<'a> = Pin<Box<dyn Future<Output = Vec<Entity>> + Send + 'a>>;
 
+/// Secondes depuis l'époque Unix, 0 si l'horloge est antérieure à 1970.
+pub fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Nom affiché d'un service, sans son extension : l'art de la carte est plus court.
+pub fn strip_service(name: &str) -> &str {
+    name.strip_suffix(".service").unwrap_or(name)
+}
+
+/// Le dernier arrêt, gardé seulement quand l'entité est sortie ou en échec.
+pub fn exit_of(
+    status: Status,
+    code: Option<i32>,
+    oom_killed: bool,
+    finished: Option<String>,
+) -> Option<ExitInfo> {
+    matches!(status, Status::Exited | Status::Failed).then_some(ExitInfo {
+        code,
+        oom_killed,
+        finished,
+    })
+}
+
+/// Verrou d'un statut de source : un panic survenu dans une collecte ne doit pas faire paniquer
+/// le tour suivant, on reprend la valeur gardée derrière le verrou poisonné.
+pub fn lock<T>(cell: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    cell.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Échantillon instantané. Appelé par le collecteur, jamais par l'UI.
 pub trait Source: Send + Sync {
     fn name(&self) -> &'static str;
@@ -96,20 +132,6 @@ pub enum SortKey {
     Uptime,
     Status,
     Restarts,
-}
-
-impl SortKey {
-    /// Marque de la colonne triée dans l'en-tête de liste.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Cpu => "cpu",
-            Self::Mem => "ram",
-            Self::Name => "nom",
-            Self::Uptime => "uptime",
-            Self::Status => "statut",
-            Self::Restarts => "rst",
-        }
-    }
 }
 
 /// Ce que l'UI sait de l'état du serveur à un instant donné.

@@ -10,7 +10,7 @@ use crate::source::docker::PODMAN_SOCKET;
 use crate::source::SortKey;
 use crate::ui::theme::Themes;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum SourceSelector {
     All,
     Systemd,
@@ -27,6 +27,8 @@ pub struct Cli {
 }
 
 impl Cli {
+    /// Cli vide des tests : `main.rs` construit la sienne champ par champ.
+    #[cfg(test)]
     pub fn empty() -> Self {
         Self {
             config: None,
@@ -37,17 +39,21 @@ impl Cli {
     }
 }
 
-fn default_interval() -> f64 {
+const fn default_interval() -> f64 {
     1.0
 }
-fn default_limit() -> usize {
+fn default_theme() -> String {
+    "catppuccin-mocha".into()
+}
+const fn default_limit() -> usize {
     // Assez haut pour la liste complète d'un desktop (services + containers) : sous ce seuil, une
     // source à beaucoup d'entités évince l'autre du rendu, trié par CPU.
     200
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+// Pas de `deny_unknown_fields` ici : une clé de travers dans cette section ne doit pas faire
+// tomber toute la config, elle est seulement ignorée.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DockerConfig {
     #[serde(default = "default_socket")]
     pub socket: PathBuf,
@@ -58,7 +64,7 @@ pub struct DockerConfig {
 }
 
 fn default_socket() -> PathBuf {
-    PathBuf::from("/var/run/docker.sock")
+    PathBuf::from(crate::source::docker::DOCKER_SOCKET)
 }
 
 /// Podman **rootless** : le socket API est dans `$XDG_RUNTIME_DIR/podman`, le socket rootful est
@@ -83,7 +89,7 @@ impl Default for DockerConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Sources {
     #[serde(default = "yes")]
     pub systemd: bool,
@@ -97,7 +103,7 @@ pub struct Sources {
     pub docker_config: DockerConfig,
 }
 
-fn yes() -> bool {
+const fn yes() -> bool {
     true
 }
 
@@ -130,7 +136,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             interval: default_interval(),
-            theme: "catppuccin-mocha".into(),
+            theme: default_theme(),
             themes: Themes::new(),
             sort: SortKey::Cpu,
             limit: default_limit(),
@@ -146,10 +152,10 @@ impl Default for Config {
 struct FileConfig {
     #[serde(default = "default_interval")]
     interval: f64,
-    #[serde(default)]
+    #[serde(default = "default_theme")]
     theme: String,
     #[serde(default)]
-    sort: Option<SortKey>,
+    sort: SortKey,
     #[serde(default = "default_limit")]
     limit: usize,
     #[serde(default)]
@@ -166,23 +172,24 @@ pub const SYSTEM_CONFIG: &str = "/etc/dashtop/config.toml";
 
 /// Chemin de la config : celle de l'utilisateur d'abord, la config système en repli.
 pub fn path() -> PathBuf {
-    resolve_path(&user_path(), &PathBuf::from(SYSTEM_CONFIG))
+    resolve_path(user_path().as_deref(), &PathBuf::from(SYSTEM_CONFIG))
 }
 
-fn user_path() -> PathBuf {
+/// Chemin de l'utilisateur : `None` sans `$XDG_CONFIG_HOME` ni `$HOME` — un chemin relatif au
+/// répertoire courant n'est pas une config d'utilisateur.
+fn user_path() -> Option<PathBuf> {
     let base = match std::env::var_os("XDG_CONFIG_HOME") {
         Some(v) => PathBuf::from(v),
-        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"),
+        None => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
     };
-    base.join("dashtop").join("config.toml")
+    Some(base.join("dashtop").join("config.toml"))
 }
 
 /// Le chemin retenu : `user` s'il existe, `system` sinon. Séparé de `path()` pour être testé.
-fn resolve_path(user: &Path, system: &Path) -> PathBuf {
-    if user.exists() {
-        user.to_path_buf()
-    } else {
-        system.to_path_buf()
+fn resolve_path(user: Option<&Path>, system: &Path) -> PathBuf {
+    match user {
+        Some(u) if u.exists() => u.to_path_buf(),
+        _ => system.to_path_buf(),
     }
 }
 
@@ -206,12 +213,8 @@ pub fn load(cli: &Cli) -> Config {
     let mut cfg = match file {
         Some(f) => Config {
             interval: f.interval,
-            theme: if f.theme.is_empty() {
-                Config::default().theme
-            } else {
-                f.theme
-            },
-            sort: f.sort.unwrap_or(SortKey::Cpu),
+            theme: f.theme,
+            sort: f.sort,
             limit: f.limit,
             icons: f.icons,
             themes: f.themes,
@@ -433,12 +436,12 @@ bad = "00ff00"
         let user = dir.join("user.toml");
         let system = dir.join("system.toml");
         assert_eq!(
-            resolve_path(&user, &system),
+            resolve_path(None, &system),
             system,
             "absente : la config système"
         );
         std::fs::write(&user, "interval = 3.0\n").unwrap();
-        assert_eq!(resolve_path(&user, &system), user, "la sienne gagne");
+        assert_eq!(resolve_path(Some(&user), &system), user, "la sienne gagne");
         std::fs::remove_file(&user).unwrap();
     }
 

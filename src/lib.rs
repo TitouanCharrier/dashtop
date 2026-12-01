@@ -68,12 +68,12 @@ pub async fn run(
         source::SourceStatus::Unavailable("journal : en cours".into()),
     );
     let mut probe = tokio::spawn(logs::probe());
+    let mut probed = false;
     // Lecture des logs : une tâche par ouverture de panneau. Le rendu n'attend jamais une lecture.
     let (log_tx, mut log_rx) = mpsc::channel::<(String, Result<Vec<String>, String>)>(8);
     let mut fetching: Option<(String, tokio::task::JoinHandle<()>)> = None;
     // Lectures d'arrière-plan des autres cartes épinglées, et ce qui a déjà été lu.
     let mut pool: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-    let mut started: std::collections::HashSet<String> = std::collections::HashSet::new();
     // EventStream impl futures::Stream (feature `event-stream` de crossterm).
     let mut keys = EventStream::new();
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -112,9 +112,12 @@ pub async fn run(
             },
             // Garde obligatoire : le loop repoll `probe`, et tokio panique (« polled after
             // completion ») sur une tâche dont le résultat a déjà été lu.
-            probed = &mut probe, if !probe.is_finished() => match probed {
-                Ok(status) => app.logs = status,
-                Err(e) => app.logs = source::SourceStatus::Unavailable(format!("journal : {e}")),
+            probe_status = &mut probe, if !probed => {
+                probed = true;
+                match probe_status {
+                    Ok(status) => app.logs = status,
+                    Err(e) => app.logs = source::SourceStatus::Unavailable(format!("journal : {e}")),
+                }
             },
             _ = sigint.recv() => app.running = false,
             _ = sigterm.recv() => app.running = false,
@@ -153,10 +156,12 @@ pub async fn run(
             .filter(|&i| want.as_deref() != Some(app.entities[i].unit.as_str()))
         {
             let entity = app.entities[idx].clone();
-            if pool.len() >= MAX_LOG_READS || started.contains(&entity.unit) {
+            if pool.len() >= MAX_LOG_READS
+                || app.card_logs.contains_key(&entity.unit)
+                || app.card_log_errors.contains_key(&entity.unit)
+            {
                 continue;
             }
-            started.insert(entity.unit.clone());
             let cfg = cfg.clone();
             let tx = log_tx.clone();
             let unit = entity.unit.clone();
@@ -335,14 +340,22 @@ mod tests {
     /// le résultat de la sonde est lu (« JoinHandle polled after completion »).
     #[tokio::test]
     async fn la_sonde_lue_une_fois_ne_rend_pas_panique() {
-        let mut probe = tokio::spawn(async { 7u8 });
+        let mut probe = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            7u8
+        });
+        let mut probed = false;
         let mut got: Option<u8> = None;
-        for _ in 0..3 {
+        for _ in 0..5 {
             tokio::select! {
-                v = &mut probe, if !probe.is_finished() => got = v.ok(),
+                v = &mut probe, if !probed => {
+                    probed = true;
+                    got = v.ok();
+                }
                 _ = tokio::time::sleep(Duration::from_millis(5)) => {}
             }
         }
+        // Sonde plus lente que le premier tour : le résultat est bien arrivé à l'écran.
         assert_eq!(got, Some(7));
     }
 }

@@ -4,19 +4,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use dashtop::clamp_interval;
 use dashtop::config::{Cli, SourceSelector};
 use tokio::sync::mpsc;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::EnvFilter;
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum SourceArg {
-    Systemd,
-    Docker,
-    Podman,
-}
 
 #[derive(Debug, Parser)]
 #[command(
@@ -38,7 +31,7 @@ struct Args {
 
     /// Une seule source
     #[arg(long, value_enum)]
-    source: Option<SourceArg>,
+    source: Option<SourceSelector>,
 
     /// Un échantillon sur stdout en JSON, puis sortie : pour scripter, sans terminal
     #[arg(long)]
@@ -52,12 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config: args.config,
         theme: args.theme,
         interval: args.interval,
-        sources: match args.source {
-            None => SourceSelector::All,
-            Some(SourceArg::Systemd) => SourceSelector::Systemd,
-            Some(SourceArg::Docker) => SourceSelector::Docker,
-            Some(SourceArg::Podman) => SourceSelector::Podman,
-        },
+        sources: args.source.unwrap_or(SourceSelector::All),
     };
     let cfg = dashtop::config::load(&cli);
 

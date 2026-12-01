@@ -25,4 +25,3 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
 insta = "1"
-tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }

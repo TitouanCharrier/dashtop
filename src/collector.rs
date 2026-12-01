@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use crate::host;
-use crate::source::{sort_entities, Entity, Sample, Snapshot, SortKey, Source, SourceStatus};
+use crate::source::{sort_entities, Entity, Snapshot, SortKey, Source, SourceStatus};
+use sysinfo::System;
 
 const SOURCE_TIMEOUT: Duration = Duration::from_millis(900);
 
@@ -61,11 +62,10 @@ pub async fn run(
     tx: mpsc::Sender<Snapshot>,
     mut tick: mpsc::Receiver<()>,
 ) {
-    let n_cpu = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1);
+    let n_cpu = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut rates = CpuRates::new(n_cpu);
-    let (mut system, hostname) = host::init();
+    let (system, hostname) = host::init();
+    let mut system = Some(system);
 
     // Premier échantillon sans attendre l'interval : les cartes épinglées se peuplent dès le
     // démarrage, pas une intervalle plus tard.
@@ -122,7 +122,7 @@ pub async fn run(
 
         let snapshot = Snapshot {
             taken: Instant::now(),
-            host: host::sample(&mut system, &hostname),
+            host: sample_host(&mut system, &hostname).await,
             entities,
             sources: statuses,
         };
@@ -133,30 +133,53 @@ pub async fn run(
     }
 }
 
-/// Source en attente des étapes suivantes : rend une liste vide avec la raison à l'écran.
-pub struct NoopSource {
-    pub name: &'static str,
-    pub reason: &'static str,
-}
-
-impl Source for NoopSource {
-    fn name(&self) -> &'static str {
-        self.name
-    }
-
-    fn status(&self) -> SourceStatus {
-        SourceStatus::Unavailable(self.reason.into())
-    }
-
-    fn sample(&self) -> Sample<'_> {
-        Box::pin(async move { Vec::new() })
+/// Stats de l'hôte hors des threads du loop : `sample` lit `/proc` et fait un `statvfs` par
+/// montage, et un montage réseau arrêté bloque `statvfs` sans fin.
+async fn sample_host(system: &mut Option<System>, name: &str) -> host::Host {
+    let sys = system.take().unwrap_or_else(host::system);
+    let name = name.to_string();
+    match tokio::task::spawn_blocking(move || {
+        let mut sys = sys;
+        let host = host::sample(&mut sys, &name);
+        (sys, host)
+    })
+    .await
+    {
+        Ok((sys, host)) => {
+            *system = Some(sys);
+            host
+        }
+        Err(e) => {
+            tracing::warn!("statistiques de l'hôte : {e}");
+            host::Host::default()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::{Kind, Status};
+
+    /// Source de test : rend une liste vide avec la raison à l'écran.
+    struct NoopSource {
+        name: &'static str,
+        reason: &'static str,
+    }
+
+    impl Source for NoopSource {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        fn status(&self) -> SourceStatus {
+            SourceStatus::Unavailable(self.reason.into())
+        }
+
+        fn sample(&self) -> Sample<'_> {
+            Box::pin(async move { Vec::new() })
+        }
+    }
+    use crate::source::{Kind, Sample, Status};
     use std::sync::Mutex;
 
     fn entity(unit: &str, usage_usec: u64) -> Entity {

@@ -17,7 +17,9 @@ use zbus::zvariant::{self, ObjectPath, Value};
 use zbus::{Connection, Error};
 
 use crate::cgroup::{self, CgroupStats};
-use crate::source::{Entity, ExitInfo, Kind, Sample, Source, SourceStatus, Status};
+use crate::source::{
+    exit_of, lock, strip_service, Entity, Kind, Sample, Source, SourceStatus, Status,
+};
 
 pub const BUS: &str = "org.freedesktop.systemd1";
 pub const MANAGER_PATH: &str = "/org/freedesktop/systemd1";
@@ -50,11 +52,7 @@ pub struct UnitProps {
     #[serde(default)]
     pub active_state: String,
     #[serde(default)]
-    pub sub_state: String,
-    #[serde(default)]
     pub result: String,
-    #[serde(default)]
-    pub load_state: String,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -89,18 +87,18 @@ impl Default for SystemdSource {
 
 impl SystemdSource {
     fn set_status(&self, s: SourceStatus) {
-        *self.status.lock().unwrap() = s;
+        *lock(&self.status) = s;
     }
 
     /// Connexion paresseuse : un `Connection` zbus est un `Arc`, le cloner est gratuit.
     async fn connection(&self) -> Result<Connection, String> {
-        if let Some(c) = self.conn.lock().unwrap().clone() {
+        if let Some(c) = lock(&self.conn).clone() {
             return Ok(c);
         }
         let c = Connection::system()
             .await
             .map_err(|e| format!("D-Bus système : {e}"))?;
-        *self.conn.lock().unwrap() = Some(c.clone());
+        *lock(&self.conn) = Some(c.clone());
         Ok(c)
     }
 
@@ -141,7 +139,7 @@ impl Source for SystemdSource {
     }
 
     fn status(&self) -> SourceStatus {
-        self.status.lock().unwrap().clone()
+        lock(&self.status).clone()
     }
 
     fn sample(&self) -> Sample<'_> {
@@ -166,15 +164,15 @@ impl Source for SystemdSource {
                     .await;
                 let mut refused = None;
                 let units = rows
-                    .iter()
+                    .into_iter()
                     .zip(details)
                     .map(|((name, _, states), detail)| match detail {
-                        Ok(full) => (name.clone(), with_states(states.clone(), full)),
+                        Ok(full) => (name, with_states(states, full)),
                         Err(e) => {
                             // Les propriétés sont refusées : la ligne garde son état, pas de
                             // uptime ni de code de sortie.
                             refused.get_or_insert(e.to_string());
-                            (name.clone(), states.clone())
+                            (name, states)
                         }
                     })
                     .collect();
@@ -222,9 +220,7 @@ fn service_row(row: &UnitRow<'_>) -> Option<(String, String, UnitProps)> {
         row.0.clone(),
         row.6.to_string(),
         UnitProps {
-            load_state: row.2.clone(),
             active_state: row.3.clone(),
-            sub_state: row.4.clone(),
             description: row.1.clone(),
             ..Default::default()
         },
@@ -236,8 +232,6 @@ fn service_row(row: &UnitRow<'_>) -> Option<(String, String, UnitProps)> {
 fn with_states(states: UnitProps, full: UnitProps) -> UnitProps {
     UnitProps {
         active_state: states.active_state,
-        sub_state: states.sub_state,
-        load_state: states.load_state,
         description: states.description,
         ..full
     }
@@ -268,9 +262,7 @@ where
 pub fn props_of(p: &HashMap<String, Value<'_>>) -> UnitProps {
     UnitProps {
         active_state: str_of(p, "ActiveState"),
-        sub_state: str_of(p, "SubState"),
         result: str_of(p, "Result"),
-        load_state: str_of(p, "LoadState"),
         description: str_of(p, "Description"),
         main_pid: num_of(p, "MainPID"),
         n_restarts: num_of(p, "NRestarts"),
@@ -301,25 +293,26 @@ fn uptime(active_enter_timestamp: u64) -> Option<Duration> {
 /// Unité systemd -> ligne du dashboard. `stats` = cgroup v2, sinon repli `/proc` (PID principal).
 pub fn entity(unit: &str, p: &UnitProps, stats: Option<CgroupStats>) -> Entity {
     let status = status_of(&p.active_state);
-    let exit = matches!(status, Status::Exited | Status::Failed).then(|| ExitInfo {
-        code: Some(p.exec_main_status),
-        oom_killed: p.result == "oom-kill",
-        finished: None,
-    });
+    let exit = exit_of(
+        status,
+        Some(p.exec_main_status),
+        p.result == "oom-kill",
+        None,
+    );
     Entity {
         kind: Kind::Service,
         // Le nom s'affiche sans l'extension : « nginx », pas « nginx.service ». `unit` garde
         // l'unité complète, c'est la clé de journalctl et du cgroup.
-        name: unit.trim_end_matches(".service").to_string(),
+        name: strip_service(unit).to_string(),
         unit: unit.to_string(),
         status,
         cpu_pct: 0.0,
-        cpu_usage_usec: stats.map(|s| s.cpu_usage_usec).unwrap_or(0),
-        mem_bytes: stats.map(|s| s.mem_bytes).unwrap_or(0),
+        cpu_usage_usec: stats.map_or(0, |s| s.cpu_usage_usec),
+        mem_bytes: stats.map_or(0, |s| s.mem_bytes),
         uptime: uptime(p.active_enter_timestamp),
         restarts: p.n_restarts,
         exit,
-        pids: stats.map(|s| s.pids).unwrap_or(0),
+        pids: stats.map_or(0, |s| s.pids),
         // Le réseau n'est pas par service (le cgroup n'a pas de compteur réseau) : rien d'inventé.
         net_bytes: None,
         write_bytes: stats.and_then(|s| s.write_bytes),
@@ -455,7 +448,6 @@ mod tests {
             "le chemin de l'objet vient de ListUnits"
         );
         assert_eq!(units[0].2.active_state, "active");
-        assert_eq!(units[0].2.sub_state, "running");
         assert_eq!(units[0].2.description, "Un service");
         assert_eq!(units[1].2.active_state, "failed");
 
@@ -490,13 +482,11 @@ mod tests {
         // `ListUnits` fait foi pour l'état : `GetAll` ne l'écrase pas.
         let states = UnitProps {
             active_state: "failed".into(),
-            sub_state: "failed".into(),
             description: "Sauvegarde".into(),
             ..Default::default()
         };
         let merged = with_states(states, full);
         assert_eq!(merged.active_state, "failed");
-        assert_eq!(merged.sub_state, "failed");
         assert_eq!(merged.description, "Sauvegarde");
         assert_eq!(merged.n_restarts, 4);
 

@@ -19,14 +19,9 @@ use crate::config::Config;
 use crate::source::{Entity, Kind, SourceStatus};
 
 /// Lignes rendues par ouverture de panneau : au-delà, ce n'est plus un panneau mais un pager.
-pub const MAX_LINES: usize = 200;
+const MAX_LINES: usize = 200;
 const JOURNAL_TIMEOUT: Duration = Duration::from_secs(3);
 const LOGS_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Le journal est-il accessible sur cet hôte ? (panneau de logs, matrice de dégradation)
-pub fn available(status: &SourceStatus) -> bool {
-    matches!(status, SourceStatus::Ready)
-}
 
 /// Sonde journal, exécutée une fois au démarrage : lignes 5 et 6 de la matrice de dégradation,
 /// affichées avant toute ouverture de panneau.
@@ -34,7 +29,7 @@ pub fn available(status: &SourceStatus) -> bool {
 /// `shortcut: une sonde unique au démarrage, à rendre périodique si l'utilisateur change de
 /// groupes sans redémarrer`.
 pub async fn probe() -> SourceStatus {
-    match run(&["-n".into(), "1".into(), "-q".into()]).await {
+    match run(&["-n", "1", "-q"]).await {
         Ok(_) => SourceStatus::Ready,
         Err(reason) => SourceStatus::Unavailable(format!("journalctl : {reason}")),
     }
@@ -42,22 +37,14 @@ pub async fn probe() -> SourceStatus {
 
 /// `journalctl -u X -n 200 -o json` : les 200 dernières lignes de l'unité.
 pub async fn journal(unit: &str) -> Result<Vec<String>, String> {
-    let rows = run(&[
-        "-u".into(),
-        unit.into(),
-        "-n".into(),
-        MAX_LINES.to_string(),
-        "-o".into(),
-        "json".into(),
-        "-q".into(),
-    ])
-    .await?;
+    let last = MAX_LINES.to_string();
+    let rows = run(&["-u", unit, "-n", &last, "-o", "json", "-q"]).await?;
     Ok(rows.iter().map(line).collect())
 }
 
-/// Logs d'un container : `tail` + `since` + `timestamps`, bornés à `MAX_LINES` lignes. Le flux est
-/// fini (`follow: false`), il se termine donc avec la requête. `since = 0` = tout l'historique.
-pub async fn container(socket: &Path, id: &str, since: i64) -> Result<Vec<String>, String> {
+/// Logs d'un container : `tail` + `timestamps`, bornés à `MAX_LINES` lignes, tout l'historique.
+/// Le flux est fini (`follow: false`), il se termine donc avec la requête.
+pub async fn container(socket: &Path, id: &str) -> Result<Vec<String>, String> {
     let docker =
         Docker::connect_with_socket(&socket.to_string_lossy(), 5, bollard::API_DEFAULT_VERSION)
             .map_err(|e| format!("{} : {e}", socket.display()))?;
@@ -66,7 +53,6 @@ pub async fn container(socket: &Path, id: &str, since: i64) -> Result<Vec<String
         stdout: true,
         stderr: true,
         timestamps: true,
-        since,
         tail: MAX_LINES.to_string(),
         ..Default::default()
     };
@@ -96,7 +82,7 @@ pub async fn fetch(cfg: &Config, entity: &Entity) -> Result<Vec<String>, String>
     match entity.kind {
         Kind::Service => journal(&entity.unit).await,
         Kind::Container => match socket_for(cfg, entity) {
-            Some(socket) => container(&socket, &entity.unit, 0).await,
+            Some(socket) => container(&socket, &entity.unit).await,
             None => Err(format!(
                 "source {} sans socket configuré : pas de logs",
                 entity.source
@@ -106,7 +92,7 @@ pub async fn fetch(cfg: &Config, entity: &Entity) -> Result<Vec<String>, String>
 }
 
 /// `journalctl` en subprocess : timeout, sortie bornée, fils tué si le futur est abandonné.
-async fn run(args: &[String]) -> Result<Vec<Value>, String> {
+async fn run(args: &[&str]) -> Result<Vec<Value>, String> {
     let child = Command::new("journalctl")
         .arg("--no-pager")
         .args(args)
@@ -169,17 +155,13 @@ fn line(row: &Value) -> String {
         .parse::<u8>()
         .unwrap_or(5);
     let level = match priority {
-        0..=1 => "alerte",
-        2 => "critique",
-        3 => "erreur",
-        4 => "avert",
+        0..=1 => "[alerte] ",
+        2 => "[critique] ",
+        3 => "[erreur] ",
+        4 => "[avert] ",
         _ => "",
     };
-    if level.is_empty() {
-        format!("{stamp} {message}")
-    } else {
-        format!("{stamp} [{level}] {message}")
-    }
+    format!("{stamp} {level}{message}")
 }
 
 fn text(row: &Value, key: &str) -> Option<String> {
@@ -212,8 +194,7 @@ mod tests {
             ),
             "{status:?}"
         );
-        assert_eq!(available(&status), matches!(status, SourceStatus::Ready));
-        if !available(&status) {
+        if !matches!(status, SourceStatus::Ready) {
             assert!(
                 !status.message().is_empty(),
                 "la raison doit être affichable"
@@ -238,7 +219,7 @@ mod tests {
 
     #[tokio::test]
     async fn container_sans_socket_le_dit() {
-        let out = container(Path::new("/tmp/pas-de-socket"), "abc", 0).await;
+        let out = container(Path::new("/tmp/pas-de-socket"), "abc").await;
         assert!(out.is_err());
         assert!(out.unwrap_err().contains("pas-de-socket"));
     }
