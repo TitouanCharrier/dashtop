@@ -307,8 +307,8 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
 const STATS_W: usize = 31;
 
 /// Cadre de la carte : bordure et titre à la couleur de l'état (vert en service, jaune en
-/// démarrage, rouge arrêté/sorti/échoué). La sélection ne se lit pas à la couleur : la carte
-/// sélectionnée prend une bordure DOUBLE pleine, les autres restent arrondies et estompées.
+/// démarrage, rouge arrêté/sorti/échoué), pleine sur toutes les cartes. La sélection se lit au seul
+/// trait DOUBLE : les cartes inactives gardent exactement la même couleur.
 fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
     let state = status_color(t, e.status);
     Block::default()
@@ -320,11 +320,7 @@ fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
         })
         .title(format!(" {} · {} · {} ", e.name, e.source, status_cell(e)))
         .title_style(Style::default().fg(state).add_modifier(Modifier::BOLD))
-        .border_style(Style::default().fg(state).add_modifier(if selected {
-            Modifier::BOLD
-        } else {
-            Modifier::DIM
-        }))
+        .border_style(Style::default().fg(state))
 }
 
 /// Carte épinglée : compteurs, trois graphes (CPU, réseau, écriture disque), règle, logs.
@@ -1452,8 +1448,8 @@ mod tests {
         assert_eq!(status_color(&t, Status::Failed), t.bad, "failed : rouge");
     }
 
-    /// Couleurs posées sur les glyphes de cadre : ce que le terminal recevra.
-    fn border_colors(app: &App, w: u16, h: u16) -> Vec<Color> {
+    /// Styles posés sur les glyphes de cadre : ce que le terminal recevra.
+    fn border_styles(app: &App, w: u16, h: u16) -> Vec<Style> {
         let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
         terminal.draw(|frame| render(frame, app)).unwrap();
         terminal
@@ -1477,7 +1473,7 @@ mod tests {
                         | "║"
                 )
             })
-            .filter_map(|c| c.style().fg)
+            .map(|c| c.style())
             .collect()
     }
 
@@ -1539,16 +1535,22 @@ mod tests {
         let mut app = app_epingle(&["nginx.service", "grafana"]);
         app.entities.get_mut(1).unwrap().status = Status::Exited;
         let t = &app.theme;
-        let colors = border_colors(&app, 120, 40);
+        let styles = border_styles(&app, 120, 40);
         assert!(
-            colors.contains(&t.good),
-            "carte en service : verte : {colors:?}"
+            styles.iter().any(|s| s.fg == Some(t.good)),
+            "carte en service : verte : {styles:?}"
         );
         app.entities.get_mut(0).unwrap().status = Status::Failed;
-        let colors = border_colors(&app, 120, 40);
+        let styles = border_styles(&app, 120, 40);
         assert!(
-            colors.contains(&t.bad),
-            "carte échouée : rouge : {colors:?}"
+            styles.iter().any(|s| s.fg == Some(t.bad)),
+            "carte échouée : rouge : {styles:?}"
+        );
+        assert!(
+            !styles
+                .iter()
+                .any(|s| s.add_modifier.contains(Modifier::DIM)),
+            "les cartes inactives ne sont pas estompées : {styles:?}"
         );
     }
 
