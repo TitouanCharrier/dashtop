@@ -115,8 +115,9 @@ tokio::main
 ```
 ┌ header : hôte, load, CPU total et nombre de cœurs, RAM + jauge, uptime, [systemd ✓ docker ✓]
 │          swap, disque, CPU et RAM du processus dashtop
-├ cartes : les entités épinglées, 2 colonnes, 8 max (nom | statut | CPU | RAM | uptime | restarts,
-│          trois graphes braille, règle, zone de logs)   (↑↓ rangée, ←→ colonne, Entrée en grand)
+├ cartes : les entités épinglées en grille dynamique (colonnes = largeur/40, rangées = hauteur/10,
+│          bornée au nombre de cartes), dans l'ordre d'épinglage (nom | statut | CPU | RAM | uptime |
+│          restarts, trois graphes braille, règle, zone de logs)  (↑↓ rangée, ←→ colonne, Entrée en grand)
 └ carte en grand : la sélection seule, header conservé, logs défilés (j/k, g/G, /, n/N)
 ```
 
@@ -138,10 +139,13 @@ tokio::main
   header reste (les stats de l'hôte et le changement de carte). Logs : fenêtre défilée par `j`/`k`,
   `g`/`G` en haut/bas du flux, recherche `/` surlignée (`warn` + gras), `n`/`N` suivent les
   correspondances. Le nombre de lignes lues reste borné (`logs::MAX_LINES`) : c'est une fenêtre, pas un pager.
-- **Vue unique** : les entités épinglées en cartes, 2 colonnes, 8 max (`PINS_MAX`), dans l'ordre
-  d'épinglage. `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre
-  tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
-  vivent dans le processus, pas dans la config.
+- **Vue unique** : les entités épinglées en cartes, en grille dynamique (taille minimale 40×10, sans
+  borne sur le nombre de cartes : ce qui ne tient pas est sur la page suivante, la page suit la carte
+  sélectionnée, `g`/`G` première et dernière), dans l'ordre d'épinglage. `/` ouvre la zone de recherche :
+  tous les services et containers de la machine, dans l'ordre du tri **gelé à l'ouverture** (les
+  échantillons suivants ne déplacent pas les lignes sous le curseur), filtre tapé, flèches, `Entrée`
+  épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages vivent dans le processus, pas
+  dans la config.
 - **Carte** : cadre arrondi (`BorderType::Rounded`), **bordure et titre à la couleur de l'état**
   (`status_color`) ; carte sélectionnée = `BorderType::Double` en `Modifier::BOLD`, autres cartes en
   `Modifier::DIM` (la sélection se lit au trait, pas à la couleur). Titre `nom · source · état`.

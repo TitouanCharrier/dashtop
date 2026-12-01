@@ -472,6 +472,22 @@ fn mille_entites_rendent_sous_5_pct_dun_coeur() {
         "1000 entités, apply + rendu : {per_tick:?}"
     );
     assert_eq!(app.series.len(), 1000, "chaque entité a sa série");
+
+    // Aucune borne sur les épinglages : 1000 cartes épinglées, la recherche est ouverte.
+    app.pinned = app.entities.iter().map(|e| e.name.clone()).collect();
+    app.open_picker();
+    let start = Instant::now();
+    for _ in 0..20 {
+        let mut snap = snapshot();
+        snap.entities = entities.clone();
+        app.apply(snap);
+        screen(&app, 100, 30);
+    }
+    let per_tick = start.elapsed() / 20;
+    assert!(
+        per_tick < Duration::from_millis(50),
+        "1000 cartes épinglées, apply + rendu : {per_tick:?}"
+    );
 }
 
 /// Cas 52 : à 80×24 comme à 200×50, les mêmes informations sont à l'écran.

@@ -85,7 +85,10 @@ Spec : [`Architecture.md`](./Architecture.md). Cases à cocher : les faire dans 
 ## 9. Accueil épinglable
 
 - [x] `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre tapé,
-      flèches, `Entrée` épingle (8 cartes max, refus affiché à l'écran), `Échap` ferme
+      flèches, `Entrée` épingle (sans borne : la grille défile par pages), `Échap` ferme
+- [x] Ordre de la zone de recherche **gelé à l'ouverture** : les lignes sont prises des entités triées
+      au moment du `/`, les échantillons suivants changent les valeurs à l'écran et ne déplacent rien
+      sous le curseur ; `s` change le tri, le prochain `/` l'utilise
 - [x] Écran d'accueil (`h`, écran de départ) : les cartes épinglées en grille (deux colonnes à 80
       colonnes), dans l'ordre
       d'épinglage ; `d` vide l'accueil ; une entité épinglée qui part laisse sa carte partir — `h` et la

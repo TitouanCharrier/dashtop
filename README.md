@@ -98,7 +98,7 @@ Journal de dashtop : `$XDG_STATE_HOME/dashtop/dashtop.log`.
 
 `q` quitter · `↑↓` (ou `j`/`k`) rangée de cartes · `←→` (ou `h`/`l`) colonne · `g`/`G`
 première/dernière carte · `/` rechercher et épingler · `d` désépingle tout · `Entrée` épingle dans la
-recherche, ouvre la carte en grand · `Échap` ferme · `s` tri (ordre de la recherche) · `t` thème (le
+recherche, ouvre la carte en grand · `Échap` ferme · `s` tri (l'ordre du prochain `/`) · `t` thème (le
 pied liste les thèmes tant que `t` est pressé) · `r` rafraîchir · `?` aide.
 
 **Carte en grand** (`Entrée`) : la carte sélectionnée occupe tout l'écran sous le header, les autres
@@ -107,9 +107,16 @@ correspondance suivante et précédente, `h`/`l` changer de carte sans fermer, `
 
 ## Cartes épinglées
 
-Vue unique : les cartes épinglées. `/` ouvre la zone de recherche avec tous les services et containers
+Vue unique : les cartes épinglées, en grille dynamique — une carte ne descend pas sous 40 colonnes sur
+10 lignes, la zone des cartes donne les colonnes et les rangées, et place le maximum de cartes ; ce qui
+ne tient pas est sur la page suivante, la page suit la carte sélectionnée (`↑↓` pour la changer, `g`/`G`
+première et dernière), et le bas de l'écran l'annonce (`page 1/3 · 3 cartes sur 8`).
+
+`/` ouvre la zone de recherche avec tous les services et containers
 de la machine, le filtre se tape directement, `Entrée` épingle la ligne courante (`*` = déjà épinglé),
-`Échap` referme. 8 cartes maximum, `d` vide l'écran.
+`Échap` referme. Les lignes de la recherche sont prises du tri **au moment du `/`** et ne bougent pas
+tant que la zone est ouverte : les échantillons suivants changent les valeurs à l'écran, pas les
+positions sous le curseur. Aucune limite sur le nombre de cartes épinglées, `d` vide l'écran.
 
 Le nom des services s'affiche **sans son extension** : `nginx`, pas `nginx.service` (les deux
 sources sont affichées côte à côte, `nginx · systemd` et `nginx · docker` ne se confondent pas ; la

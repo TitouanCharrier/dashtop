@@ -677,8 +677,9 @@ fn popup(frame: &mut Frame, area: Rect, width: u16, height: u16) -> Rect {
     inner
 }
 
-/// Zone de recherche-épinglage (`/`) : tous les services et containers de la machine, filtre tapé.
-/// `Entrée` épingle la ligne courante (`*` = déjà épinglé), `Échap` ferme.
+/// Zone de recherche-épinglage (`/`) : tous les services et containers de la machine, dans l'ordre
+/// gelé à l'ouverture, filtre tapé. `Entrée` épingle la ligne courante (`*` = déjà épinglé), `Échap`
+/// ferme.
 fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     let inner = popup(
@@ -732,12 +733,6 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(t.muted),
         )));
     }
-    if !app.pin_notice.is_empty() {
-        lines.push(Line::from(Span::styled(
-            app.pin_notice.clone(),
-            Style::default().fg(t.bad),
-        )));
-    }
     lines.push(Line::from(vec![
         Span::styled(
             format!(" filtre {}  ", app.filter),
@@ -745,7 +740,7 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
         ),
         Span::styled(
             format!(
-                "Entrée = {} · Échap fermer · {}/{} cartes",
+                "Entrée = {} · Échap fermer · ordre figé · {} épinglée{}",
                 if app
                     .picker_current()
                     .is_some_and(|e| app.pinned.contains(&e.name))
@@ -755,7 +750,7 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
                     "épingle"
                 },
                 app.pinned.len(),
-                crate::app::PINS_MAX
+                if app.pinned.len() > 1 { "s" } else { "" }
             ),
             Style::default().fg(t.muted),
         ),
@@ -855,13 +850,13 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
 const KEYS: [&str; 12] = [
     "q quitter",
     "j k ↑↓ : rangée de cartes · h l ←→ : colonne",
-    "g/G première/dernière carte",
+    "g/G première/dernière carte · au-delà de la page, ↑↓ défile",
     "Entrée carte en grand · Échap la referme",
-    "/ rechercher + épingler (Entrée)",
+    "/ rechercher + épingler (Entrée), ordre figé à l'ouverture",
     "d désépingle tout",
     "carte en grand : j/k ligne, g/G haut/bas",
     "carte en grand : / chercher, n/N suit",
-    "s tri (ordre de la recherche)",
+    "s tri (ordre du prochain /)",
     "t thème",
     "r rafraîchir",
     "? aide",
@@ -917,9 +912,6 @@ fn render_footer(frame: &mut Frame, area: Rect, app: &App) {
             .collect::<Vec<&str>>()
             .join(" · ");
         lines = vec![format!("thème {}  →  suivant", app.theme.name), others];
-    }
-    if !app.pin_notice.is_empty() && !app.filtering {
-        lines = vec![app.pin_notice.clone()];
     }
     if app.filtering || !app.filter.is_empty() {
         lines = vec![format!("/ {}  Entrée épingle · Échap efface", app.filter)];
@@ -1421,8 +1413,7 @@ mod tests {
         app.sort = crate::source::SortKey::Mem;
         // Ce que font `apply` et `cycle_sort` : les entités sont triées avant d'être rendues.
         crate::source::sort_entities(&mut app.entities, app.sort);
-        app.picker = true;
-        app.filtering = true;
+        app.open_picker();
         let screen = screen(&app, 90, 20);
         for expected in ["a.service", "b.service", "Failed", "9.0% cpu", "épingler"] {
             assert!(screen.contains(expected), "{expected} : {screen}");
@@ -1909,8 +1900,7 @@ mod tests {
     #[test]
     fn la_zone_de_recherche_liste_filtre_et_marque_les_epingles() {
         let mut app = app_epingle(&["grafana"]);
-        app.picker = true;
-        app.filtering = true;
+        app.open_picker();
         let zone = screen(&app, 100, 30);
         assert!(zone.contains("rechercher et épingler"), "{zone}");
         assert!(zone.contains("* grafana"), "{zone}");

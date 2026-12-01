@@ -189,11 +189,7 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
             KeyCode::Up => app.move_picker(-1),
             // Échap et Entrée quittent la saisie ; Entrée laisse le filtre en place.
             KeyCode::Esc => {
-                app.clear_filter();
-                app.filtering = false;
-                app.picker = false;
-                app.pin_notice.clear();
-                app.selected = 0;
+                app.close_picker();
             }
             // Dans la zone de recherche, Entrée épingle la ligne courante et la zone reste ouverte.
             KeyCode::Enter if app.picker => app.toggle_pin(),
@@ -268,14 +264,10 @@ pub fn handle_key(app: &mut App, code: KeyCode, modifiers: KeyModifiers, tick: &
         (KeyCode::Char('?'), _) => app.help = !app.help,
         // `Entrée` : la carte sélectionnée en grand, les autres effacées, le header conservé.
         (KeyCode::Enter, _) => app.toggle_detail(),
-        // Recherche-épinglage : la zone s'ouvre sur `/`, se ferme sur Échap.
-        (KeyCode::Char('/'), _) => {
-            app.picker = true;
-            app.filtering = true;
-            app.selected = 0;
-        }
+        // Recherche-épinglage : la zone s'ouvre sur `/`, gelée à l'ordre du tri de ce moment-là.
+        (KeyCode::Char('/'), _) => app.open_picker(),
         (KeyCode::Esc, _) if app.detail => app.detail = false,
-        (KeyCode::Esc, _) if app.picker => app.picker = false,
+        (KeyCode::Esc, _) if app.picker => app.close_picker(),
         (KeyCode::Char('d'), _) => app.clear_pins(),
         _ => {}
     }

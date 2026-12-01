@@ -8,9 +8,6 @@ use crate::source::{sort_entities, Entity, SourceStatus};
 use crate::ui::theme::{self, Theme};
 
 pub const SERIES_LEN: usize = 300;
-/// Cartes épinglées sur l'écran d'accueil : la grille en affiche le maximum et défile par pages,
-/// la borne reste nette à l'écran (`8 cartes maximum`).
-pub const PINS_MAX: usize = 8;
 
 #[derive(Debug)]
 pub struct App {
@@ -66,8 +63,10 @@ pub struct App {
     pub layout_dirty: bool,
     /// Zone de recherche ouverte (`/`).
     pub picker: bool,
-    /// Refus d'épinglage affiché à l'écran : « 8 cartes maximum », jamais un épinglage muet.
-    pub pin_notice: String,
+    /// Ordre gelé des lignes de la zone de recherche, pris des entités à l'ouverture (`/`) : les
+    /// unités, dans l'ordre du tri de ce moment-là. La collecte suivante change les valeurs, pas les
+    /// lignes sous le curseur.
+    pub picker_units: Vec<String>,
     /// `t` vient d'être pressé : le sélecteur affiche les thèmes disponibles.
     pub theme_notice: bool,
     /// Glyphes Nerd Font dans l'en-tête (config `icons`), repli ASCII par défaut.
@@ -111,7 +110,7 @@ impl App {
             pinned: Vec::new(),
             layout_dirty: false,
             picker: false,
-            pin_notice: String::new(),
+            picker_units: Vec::new(),
             theme_notice: false,
             icons: false,
         }
@@ -185,23 +184,26 @@ impl App {
         }
     }
 
+    /// Positions des entités par clé, une seule fois par appel : `rows` et `picker_rows` tournent
+    /// plusieurs fois par rendu, sur des milliers d'entités et de cartes épinglées.
+    /// Nom égal = première entité, comme `Vec::position` (un service et un container portent le même nom).
+    fn positions(&self, key: impl Fn(&Entity) -> &str) -> HashMap<&str, usize> {
+        self.entities.iter().enumerate().fold(
+            HashMap::with_capacity(self.entities.len()),
+            |mut map, (i, e)| {
+                map.entry(key(e)).or_insert(i);
+                map
+            },
+        )
+    }
+
     /// Cartes affichées : les entités épinglées, dans l'ordre d'épinglage. Une entité épinglée qui
     /// a disparu de la collecte disparaît de l'écran, son épinglage revient si elle revient.
     pub fn rows(&self) -> Vec<usize> {
+        let pos = self.positions(|e| e.name.as_str());
         self.pinned
             .iter()
-            .filter_map(|name| self.entities.iter().position(|e| &e.name == name))
-            .collect()
-    }
-
-    /// Lignes de la zone de recherche : tous les services et containers actifs, filtre compris.
-    pub fn picker_rows(&self) -> Vec<usize> {
-        let needle = self.filter.to_lowercase();
-        self.entities
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| needle.is_empty() || e.name.to_lowercase().contains(&needle))
-            .map(|(i, _)| i)
+            .filter_map(|name| pos.get(name.as_str()).copied())
             .collect()
     }
 
@@ -212,7 +214,8 @@ impl App {
             .map(|i| &self.entities[i])
     }
 
-    /// `Entrée` dans la zone de recherche : épingle ou désépingle la ligne courante.
+    /// `Entrée` dans la zone de recherche : épingle ou désépingle la ligne courante. Aucune borne :
+    /// la grille défile par pages, c'est elle qui absorbe le nombre.
     pub fn toggle_pin(&mut self) {
         let Some(name) = self.picker_current().map(|e| e.name.clone()) else {
             return;
@@ -220,14 +223,8 @@ impl App {
         match self.pinned.iter().position(|p| *p == name) {
             Some(i) => {
                 self.pinned.remove(i);
-                self.pin_notice.clear();
             }
-            None if self.pinned.len() < PINS_MAX => {
-                self.pinned.push(name);
-                self.pin_notice.clear();
-            }
-            // Au-delà de la borne, un épinglage de plus ne fait pas déborder l'écran : il est refusé.
-            None => self.pin_notice = format!("{name} : {PINS_MAX} cartes maximum"),
+            None => self.pinned.push(name),
         }
         self.layout_dirty = true;
         self.sync_logs();
@@ -236,9 +233,40 @@ impl App {
     pub fn clear_pins(&mut self) {
         self.pinned.clear();
         self.selected = 0;
-        self.pin_notice.clear();
         self.layout_dirty = true;
         self.sync_logs();
+    }
+
+    /// `/` : la zone s'ouvre sur l'ordre du tri **de ce moment-là**, gelé jusqu'à `Échap`. Les
+    /// échantillons suivants changent les valeurs à l'écran, pas les lignes sous le curseur.
+    pub fn open_picker(&mut self) {
+        self.picker_units = self.entities.iter().map(|e| e.unit.clone()).collect();
+        self.picker = true;
+        self.filtering = true;
+        self.selected = 0;
+    }
+
+    /// `Échap` : la zone se ferme, l'ordre gelé se jette avec elle.
+    pub fn close_picker(&mut self) {
+        self.picker = false;
+        self.filtering = false;
+        self.picker_units.clear();
+        self.clear_filter();
+        self.selected = 0;
+    }
+
+    /// Lignes de la zone de recherche : l'ordre gelé à l'ouverture, filtre compris. Une entité de la
+    /// liste gelée qui a disparu de la collecte laisse sa ligne partir.
+    pub fn picker_rows(&self) -> Vec<usize> {
+        let pos = self.positions(|e| e.unit.as_str());
+        let needle = self.filter.to_lowercase();
+        self.picker_units
+            .iter()
+            .filter_map(|unit| pos.get(unit.as_str()).copied())
+            .filter(|&i| {
+                needle.is_empty() || self.entities[i].name.to_lowercase().contains(&needle)
+            })
+            .collect()
     }
 
     /// Déplacement dans la zone de recherche (la sélection est partagée avec les cartes).
@@ -569,29 +597,44 @@ mod tests {
         assert_eq!(app.selected, 0);
     }
 
+    /// La zone de recherche gèle son ordre à l'ouverture : les échantillons suivants changent les
+    /// valeurs à l'écran, pas les lignes sous le curseur. `s` change le tri, la zone rouverte l'utilise.
     #[test]
-    fn le_tri_s_applique_a_lordre_de_la_recherche() {
+    fn la_recherche_gele_son_ordre_a_l_ouverture() {
         let mut app = App::new();
         app.apply(snap(vec![entity(Kind::Service, "aaa", Status::Running), {
             let mut e = entity(Kind::Service, "zzz", Status::Running);
             e.cpu_pct = 9.0;
             e
         }]));
+        app.open_picker();
         assert_eq!(
             app.picker_current().unwrap().name,
             "zzz",
-            "tri par CPU par défaut"
+            "ordre du tri à l'ouverture"
         );
+        // Le CPU de « zzz » retombe et l'ordre de la collecte s'inverse : la liste ne bouge pas.
+        app.apply(snap(vec![entity(Kind::Service, "aaa", Status::Running), {
+            let mut e = entity(Kind::Service, "zzz", Status::Running);
+            e.cpu_pct = 0.1;
+            e
+        }]));
+        assert_eq!(
+            app.picker_rows()
+                .iter()
+                .map(|&i| app.entities[i].name.clone())
+                .collect::<Vec<String>>(),
+            ["zzz", "aaa"],
+            "la liste gelée ne suit pas l'échantillon suivant"
+        );
+        app.close_picker();
+        assert!(app.picker_units.is_empty(), "Échap jette la liste gelée");
+        // Tri par nom : la zone rouverte l'utilise.
         app.cycle_sort();
-        assert_eq!(app.sort, crate::source::SortKey::Mem);
         app.cycle_sort();
         assert_eq!(app.sort, crate::source::SortKey::Name);
+        app.open_picker();
         assert_eq!(app.picker_current().unwrap().name, "aaa");
-        // Le cycle complet revient à son point de départ.
-        for _ in 0..4 {
-            app.cycle_sort();
-        }
-        assert_eq!(app.sort, crate::source::SortKey::Cpu);
     }
 
     #[test]
@@ -601,7 +644,7 @@ mod tests {
             entity(Kind::Service, "nginx.service", Status::Running),
             entity(Kind::Service, "docker.sock", Status::Running),
         ]));
-        app.filtering = true;
+        app.open_picker();
         for c in "NGIN".chars() {
             app.push_filter(c);
         }
@@ -624,6 +667,7 @@ mod tests {
     fn le_filtre_ne_laisse_rien_sur_la_recherche() {
         let mut app = App::new();
         app.apply(snap(vec![entity(Kind::Service, "nginx", Status::Running)]));
+        app.open_picker();
         app.push_filter('z');
         assert!(app.picker_rows().is_empty());
         assert_eq!(app.selected, 0);
@@ -699,36 +743,32 @@ mod tests {
         let mut app = App::new();
         app.apply(snap(vec![entity(Kind::Service, "nginx", Status::Running)]));
         assert!(!app.layout_dirty);
+        app.open_picker();
         app.toggle_pin();
         assert!(app.layout_dirty);
         app.clear_pins();
         assert!(app.layout_dirty);
     }
 
+    /// Aucune borne sur les épinglages : la grille défile par pages, c'est elle qui absorbe le nombre.
     #[test]
-    fn lepingle_ajoute_retire_et_refuse_au_dela_de_la_borne() {
+    fn lepingle_ajoute_et_retire_sans_borne() {
         let mut app = App::new();
         app.apply(snap(
             (0..12)
                 .map(|i| entity(Kind::Service, &format!("s{i}"), Status::Running))
                 .collect(),
         ));
+        app.open_picker();
         for _ in 0..12 {
             app.toggle_pin();
             app.move_picker(1);
         }
-        assert_eq!(app.pinned.len(), PINS_MAX);
-        assert!(
-            app.pin_notice.contains("cartes maximum"),
-            "{}",
-            app.pin_notice
-        );
-        // Le 9e épinglage refusé, le 1er désépinglé libère une place.
+        assert_eq!(app.pinned.len(), 12, "12 épinglages, aucun refus");
+        // Entrée sur une ligne épinglée la désépingle.
+        app.selected = 0;
         app.toggle_pin();
-        app.pinned.remove(0);
-        app.selected = 11;
-        app.toggle_pin();
-        assert_eq!(app.pinned.len(), PINS_MAX);
+        assert_eq!(app.pinned.len(), 11);
     }
 
     #[test]
@@ -761,6 +801,7 @@ mod tests {
             entity(Kind::Container, "grafana", Status::Running),
             entity(Kind::Container, "mort", Status::Exited),
         ]));
+        app.open_picker();
         // La recherche liste services et containers, tous les statuts.
         assert_eq!(app.picker_rows().len(), 3);
         app.filter = "graf".into();
