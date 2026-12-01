@@ -146,7 +146,9 @@ que soit la police.
 (`Exited`) ou échoué ; le titre de la carte porte la même couleur.
 
 Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
-chiffre. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
+chiffre — le cgroup n'a pas de compteur réseau, et systemd n'en attache (BPF, compteurs
+`IPIngressBytes`/`IPEgressBytes`) que sur les unités qui demandent `IPAccounting=yes` ; dashtop ne les
+lit pas. Le réseau des containers vient de l'API Docker/Podman : il manque quand le socket est fermé. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
 premier (4 lectures de journal en parallèle maximum) ; il n'y a pas à passer sur chaque carte. Les
 lignes sont encadrées d'une case de marge de chaque côté, comme les graphes.
 
@@ -176,7 +178,8 @@ inputs.dashtop.url = "github:titouan/dashtop";   # ou "git+file:///chemin/vers/d
 ```
 
 Le module crée l'utilisateur `dashtop` (groupes `dashtop`, `systemd-journal`, `docker`) et un service
-qui écrit un échantillon `--json` par intervalle. Le TUI lui-même se lance à la main, le module met le
+qui écrit un échantillon `--json` par intervalle — c'est une boucle `while`/`sleep` dans l'unité,
+`dashtop --json` restant un seul échantillon. Le service apparaît donc dans son propre tableau. Le TUI lui-même se lance à la main, le module met le
 binaire dans `environment.systemPackages` dès que `enable` ou `stylix` est vrai.
 
 ### Thème Stylix

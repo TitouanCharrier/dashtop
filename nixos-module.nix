@@ -84,8 +84,14 @@ in
         # shortcut: le fichier grossit à chaque intervalle, tourner la logFile par logrotate
         # si l'export reste en place longtemps.
         serviceConfig = {
+          # `dashtop --json` = UN échantillon puis sortie (c'est la sortie d'un script). La boucle
+          # est ici : sans elle l'unité rend la main, Restart=always la relance 5 s après, et le
+          # dashboard la lit en « activating » (Starting) presque tout le temps.
           ExecStart = "${pkgs.writeShellScript "dashtop-export" ''
-            exec ${cfg.package}/bin/dashtop --json --interval ${lib.toString cfg.interval} >> ${cfg.logFile}
+            while :; do
+              ${cfg.package}/bin/dashtop --json >> ${cfg.logFile}
+              sleep ${lib.toString cfg.interval}
+            done
           ''}";
           User = "dashtop";
           Group = "dashtop";
