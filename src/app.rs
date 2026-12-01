@@ -11,7 +11,7 @@ pub const SERIES_LEN: usize = 300;
 /// Cartes épinglées sur l'écran d'accueil : au-delà, l'écran ne tient plus en 2 colonnes.
 pub const PINS_MAX: usize = 8;
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct App {
     pub entities: Vec<Entity>,
     pub sources: Vec<(&'static str, SourceStatus)>,
@@ -68,10 +68,9 @@ pub struct App {
     pub theme_notice: bool,
     /// Glyphes Nerd Font dans l'en-tête (config `icons`), repli ASCII par défaut.
     pub icons: bool,
-    /// (cpu % total, octets de RAM utilisés) de l'échantillon courant.
-    pub history: VecDeque<(f64, u64)>,
 }
 
+/// `App::new` pose `running = true` : le `Default` dérivé ne le donnerait pas.
 impl Default for App {
     fn default() -> Self {
         Self::new()
@@ -110,7 +109,6 @@ impl App {
             pin_notice: String::new(),
             theme_notice: false,
             icons: false,
-            history: VecDeque::with_capacity(SERIES_LEN),
         }
     }
 
@@ -133,17 +131,11 @@ impl App {
         self.host = snap.host;
         // Le tri d'affichage est celui de l'écran (`s`), pas celui du collecteur.
         sort_entities(&mut self.entities, self.sort);
-        let totals = self.totals();
-        if self.history.len() == SERIES_LEN {
-            self.history.pop_front();
-        }
-        self.history.push_back(totals);
         // Base de temps des octets/s : l'écart entre deux échantillons, borné pour le premier tick.
         let dt = self
             .since
             .map(|t| snap.taken.duration_since(t).as_secs_f64())
-            .unwrap_or(0.0)
-            .max(0.05);
+            .unwrap_or(0.05);
         self.since = Some(snap.taken);
         self.push_series(dt);
         self.clamp();
@@ -181,6 +173,10 @@ impl App {
             let live: HashSet<&str> = self.entities.iter().map(|e| e.unit.as_str()).collect();
             self.series.retain(|unit, _| live.contains(unit.as_str()));
             self.counters.retain(|unit, _| live.contains(unit.as_str()));
+            self.card_logs
+                .retain(|unit, _| live.contains(unit.as_str()));
+            self.card_log_errors
+                .retain(|unit, _| live.contains(unit.as_str()));
         }
     }
 
@@ -219,9 +215,11 @@ impl App {
         match self.pinned.iter().position(|p| *p == name) {
             Some(i) => {
                 self.pinned.remove(i);
+                self.pin_notice.clear();
             }
             None if self.pinned.len() < PINS_MAX => {
                 self.pinned.push(name);
+                self.pin_notice.clear();
             }
             // Au-delà de la borne, un épinglage de plus ne fait pas déborder l'écran : il est refusé.
             None => self.pin_notice = format!("{name} : {PINS_MAX} cartes maximum"),
@@ -246,14 +244,6 @@ impl App {
             return;
         }
         self.selected = (self.selected as isize + delta).clamp(0, len - 1) as usize;
-    }
-
-    pub fn jump_picker(&mut self, top: bool) {
-        self.selected = if top {
-            0
-        } else {
-            self.picker_rows().len().saturating_sub(1)
-        };
     }
 
     pub fn current(&self) -> Option<&Entity> {
@@ -416,12 +406,6 @@ impl App {
         self.selected = 0;
     }
 
-    pub fn totals(&self) -> (f64, u64) {
-        self.entities.iter().fold((0.0, 0u64), |(cpu, mem), e| {
-            (cpu + e.cpu_pct, mem + e.mem_bytes)
-        })
-    }
-
     fn clamp(&mut self) {
         let len = if self.picker {
             self.picker_rows().len()
@@ -524,16 +508,6 @@ mod tests {
         app.move_selection(-3);
         assert_eq!(app.selected, 0);
         assert!(app.current().is_none());
-    }
-
-    #[test]
-    fn historique_plafonne_a_la_taille_de_lanneau() {
-        let mut app = App::new();
-        for _ in 0..(SERIES_LEN + 20) {
-            app.apply(snap(vec![entity(Kind::Service, "a", Status::Running)]));
-        }
-        assert_eq!(app.history.len(), SERIES_LEN);
-        assert_eq!(app.totals(), (1.0, 1024));
     }
 
     /// Le graphe dessine la série de l'entité : anneau borné, et purge des entités parties.
