@@ -179,12 +179,14 @@ inputs.dashtop.url = "github:TitouanCharrier/dashtop";   # ou "git+file:///chemi
 # (« Failed to open archive (Unrecognized archive format) »).
 
 # configuration
-{ inputs, config, lib, ... }:
+{ inputs, config, pkgs, lib, ... }:
 {
   imports = [ inputs.dashtop.nixosModules.default ];
   programs.dashtop = {
     enable = true;                                # le binaire dans le PATH
-    package = inputs.dashtop.packages.x86_64-linux.dashtop;   # OBLIGATOIRE : pkgs.dashtop n'existe pas
+    # Le paquet du SYSTEME de la machine, jamais un nom de systeme écrit à la main :
+    # sur un serveur aarch64, packages.x86_64-linux refuse de build (« platform mismatch »).
+    package = inputs.dashtop.packages.${pkgs.system}.dashtop;   # OBLIGATOIRE : pkgs.dashtop n'existe pas
     stylix = true;                              # palette Stylix comme thème (défaut : false)
   };
   # Logs du journal + socket Docker : les deux portes qui amputent l'affichage sans ces groupes.
@@ -200,7 +202,7 @@ systemd, pas d'utilisateur `dashtop`, pas de `logFile` : l'export horodaté se d
 (`dashtop --json` dans un cron, un script, un `watch`).
 
 Sans le module, pour avoir seulement la commande :
-`environment.systemPackages = [ inputs.dashtop.packages.x86_64-linux.dashtop ];`.
+`environment.systemPackages = [ inputs.dashtop.packages.${pkgs.system}.dashtop ];`.
 
 ### Thème Stylix
 
@@ -215,7 +217,7 @@ Sans le module, pour avoir seulement la commande :
   programs.dashtop = {
     enable = true;        # le binaire dans le PATH
     stylix = true;        # palette du thème système comme thème dashtop
-    package = inputs.dashtop.packages.x86_64-linux.dashtop;
+    package = inputs.dashtop.packages.${pkgs.system}.dashtop;
   };
 }
 ```
