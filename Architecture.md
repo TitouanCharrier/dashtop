@@ -143,9 +143,8 @@ tokio::main
   tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
   vivent dans le processus, pas dans la config.
 - **Carte** : cadre arrondi (`BorderType::Rounded`), **bordure et titre à la couleur de l'état**
-  (`status_color`) à pleine couleur sur toutes les cartes ; carte sélectionnée = `BorderType::Double`,
-  autres cartes `Rounded` (la sélection se lit au seul trait, jamais à la couleur ni à l'estompage).
-  Titre `nom · source · état`.
+  (`status_color`) ; carte sélectionnée = `BorderType::Double` en `Modifier::BOLD`, autres cartes en
+  `Modifier::DIM` (la sélection se lit au trait, pas à la couleur). Titre `nom · source · état`.
   Le nom s'affiche sans l'extension de l'unité (`nginx`), la clé des séries et des logs
   est `unit` (unique : un service et un container peuvent porter le même nom). ASCII art = **le nom entier** en demi-blocs (`▀ ▄ █`), 5 colonnes sur 3 rangées par signe
   (5 points de large sur 6 de haut), une case de marge à sa gauche, coupé à la dernière signe complète

@@ -307,8 +307,8 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
 const STATS_W: usize = 31;
 
 /// Cadre de la carte : bordure et titre à la couleur de l'état (vert en service, jaune en
-/// démarrage, rouge arrêté/sorti/échoué), pleine sur toutes les cartes. La sélection se lit au seul
-/// trait DOUBLE : les cartes inactives gardent exactement la même couleur.
+/// démarrage, rouge arrêté/sorti/échoué). La sélection ne se lit pas à la couleur : la carte
+/// sélectionnée prend une bordure DOUBLE pleine, les autres restent arrondies et estompées.
 fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
     let state = status_color(t, e.status);
     Block::default()
@@ -320,7 +320,11 @@ fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
         })
         .title(format!(" {} · {} · {} ", e.name, e.source, status_cell(e)))
         .title_style(Style::default().fg(state).add_modifier(Modifier::BOLD))
-        .border_style(Style::default().fg(state))
+        .border_style(Style::default().fg(state).add_modifier(if selected {
+            Modifier::BOLD
+        } else {
+            Modifier::DIM
+        }))
 }
 
 /// Carte épinglée : compteurs, trois graphes (CPU, réseau, écriture disque), règle, logs.
@@ -1547,10 +1551,16 @@ mod tests {
             "carte échouée : rouge : {styles:?}"
         );
         assert!(
-            !styles
+            styles
                 .iter()
                 .any(|s| s.add_modifier.contains(Modifier::DIM)),
-            "les cartes inactives ne sont pas estompées : {styles:?}"
+            "les cartes non sélectionnées sont estompées : {styles:?}"
+        );
+        assert!(
+            styles
+                .iter()
+                .any(|s| s.add_modifier.contains(Modifier::BOLD) && s.fg == Some(t.bad)),
+            "la carte sélectionnée est pleine et grasse : {styles:?}"
         );
     }
 
