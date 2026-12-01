@@ -128,11 +128,16 @@ touche jamais.
 └───────────────────────────────┘
 ```
 
-L'ascii art d'une carte est sa première lettre en demi-blocs (`▀ ▄ █`) : 5 points de large sur 6 de
-haut, dans 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa gauche
-(`nginx.service` → `█▄  █`, `grafana` → `▄▀▀▀▀`). Tracés dessinés à la main sur une grille 5×6, dans
-l'esprit de `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL) : 36 glyphes, aucune table de mots-clés à
-tenir, et des pleins quelle que soit la police.
+L'ascii art d'une carte est **son nom entier** en demi-blocs (`▀ ▄ █`) : 5 points de large sur 6 de
+haut par signe, en 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa gauche
+(`nginx.service` → `█▄  █ ▄▀▀▀▀ …`). Le nom s'arrête à la dernière signe complète de la largeur de la
+carte — la carte agrandie (`Entrée`) le prend en entier, le titre le donne toujours en clair. Tracés
+dessinés à la main sur une grille 5×6, dans l'esprit de `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL) :
+36 glyphes plus les séparateurs `.`, `-`, `_`, aucune table de mots-clés à tenir, et des pleins quelle
+que soit la police.
+
+**La couleur de l'art est celle de l'état** : vert en service, jaune en démarrage, rouge arrêté, sorti
+(`Exited`) ou échoué ; le titre de la carte porte la même couleur.
 
 Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
 chiffre. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en

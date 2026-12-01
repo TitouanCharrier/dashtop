@@ -296,6 +296,9 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
     }
 }
 
+/// Les compteurs de la carte (« cpu 12.5%  ram 35.0Mi  up 2h00 ») : ce qui reste au nom en art.
+const STATS_W: usize = 31;
+
 /// Cadre de la carte : titre = nom · source · état, bordure accentuée sur la carte sélectionnée.
 fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
     Block::default()
@@ -368,7 +371,7 @@ fn render_detail(frame: &mut Frame, area: Rect, app: &App) {
 /// cpu/ram/net/io, pids, restarts.
 fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     let t = &app.theme;
-    let art = badge::badge(&e.name);
+    let art = badge::badge(&e.name, (head.width as usize).saturating_sub(STATS_W));
     let points = |slot: usize| -> Vec<f64> {
         app.series
             .get(&e.name)
@@ -378,8 +381,12 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     let rate = |slot: usize| fmt_bytes(points(slot).last().copied().unwrap_or(0.0) as u64);
 
     // L'art en demi-blocs ne joue que si la carte est assez large : sinon les compteurs prennent
-    // tout. La lettre garde une case de marge à sa gauche.
-    let badge_w = if head.width >= 24 { 7 } else { 0 };
+    // tout. Le nom garde une case de marge à sa gauche, et s'arrête à la dernière signe complète.
+    let badge_w = if head.width >= 24 {
+        head.width.saturating_sub(STATS_W as u16)
+    } else {
+        0
+    };
     let [art_area, stats_area] =
         Layout::horizontal([Constraint::Length(badge_w), Constraint::Min(1)]).areas(head);
     let art_lines: Vec<Line> = art
@@ -387,7 +394,7 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
         .map(|l| {
             Line::from(Span::styled(
                 format!(" {}", l.trim_end()),
-                Style::default().fg(t.accent),
+                Style::default().fg(status_color(t, e.status)),
             ))
         })
         .collect();
@@ -819,7 +826,7 @@ fn status_color(t: &Theme, status: Status) -> Color {
     match status {
         Status::Running => t.good,
         Status::Starting => t.warn,
-        Status::Exited => t.muted,
+        Status::Exited => t.bad,
         Status::Failed => t.bad,
         Status::Unknown => t.ink,
     }
@@ -1362,13 +1369,28 @@ mod tests {
         }
     }
 
-    /// La carte se repère à sa première lettre : plus de table de mots-clés par service.
+    /// La carte porte son nom en demi-blocs, et sa couleur est celle de son état.
     #[test]
-    fn la_carte_porte_la_premiere_lettre_du_nom() {
+    fn la_carte_porte_son_nom_en_ascii_art() {
         let app = app_epingle(&["nginx.service", "grafana"]);
         let screen = screen(&app, 120, 40);
-        assert!(screen.contains("█▄  █"), "{screen}");
-        assert!(screen.contains("▄▀▀▀▀"), "{screen}");
+        // « ng » de nginx.service, puis « gr » de grafana : le nom entier, signe par signe.
+        assert!(screen.contains("█▄  █ ▄▀▀▀▀"), "{screen}");
+        assert!(screen.contains("▄▀▀▀▀ █▀▀▀▄"), "{screen}");
+    }
+
+    /// Rouge arrêté et sorti, vert en service, jaune en démarrage : la couleur de l'art et du titre.
+    #[test]
+    fn lart_prend_la_couleur_de_letat() {
+        let t = theme::resolve("nord", &theme::Themes::new());
+        assert_eq!(status_color(&t, Status::Running), t.good, "running : vert");
+        assert_eq!(
+            status_color(&t, Status::Starting),
+            t.warn,
+            "starting : jaune"
+        );
+        assert_eq!(status_color(&t, Status::Exited), t.bad, "exited : rouge");
+        assert_eq!(status_color(&t, Status::Failed), t.bad, "failed : rouge");
     }
 
     /// Une case libre entre la bordure et les logs : les lignes ne collent pas au cadre.
@@ -1556,8 +1578,8 @@ mod tests {
         for expected in [
             "nginx.service",
             "grafana",
-            "█▄  █", // blocs : la première lettre du service
-            "▄▀▀▀▀", // blocs : la première lettre du container
+            "█▄  █ ▄▀▀▀▀", // blocs : le nom du service, signe par signe
+            "▄▀▀▀▀ █▀▀▀▄", // blocs : le nom du container
             "cpu   7.5%",
             "net 5.8Ki/s",
             "io  2.9Ki/s",
