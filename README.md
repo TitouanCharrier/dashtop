@@ -179,7 +179,8 @@ inputs.dashtop.url = "github:titouan/dashtop";   # ou "git+file:///chemin/vers/d
 { inputs, config, lib, ... }:
 {
   imports = [ inputs.dashtop.nixosModules.default ];
-  services.dashtop = {
+  programs.dashtop = {
+    enable = true;                                # le binaire dans le PATH
     package = inputs.dashtop.packages.x86_64-linux.dashtop;   # OBLIGATOIRE : pkgs.dashtop n'existe pas
     stylix = true;                              # palette Stylix comme thème (défaut : false)
   };
@@ -189,10 +190,14 @@ inputs.dashtop.url = "github:titouan/dashtop";   # ou "git+file:///chemin/vers/d
 }
 ```
 
-Le module n'apporte **que le thème** : `stylix = true` écrit `/etc/dashtop/config.toml` et met le
-binaire dans le PATH. Pas de daemon, pas d'utilisateur `dashtop`, pas de `logFile` : le TUI se lance à
-la main, et l'export horodaté se demande à la main (`dashtop --json` dans un cron, un script, un
-`watch`).
+**`programs.dashtop`, pas `services.dashtop`** : dashtop est une appli de terminal lancée à la main,
+pas un daemon. Le module n'apporte **que deux choses** : `enable = true` met le binaire dans le PATH
+(`environment.systemPackages`), `stylix = true` écrit `/etc/dashtop/config.toml`. Pas de service
+systemd, pas d'utilisateur `dashtop`, pas de `logFile` : l'export horodaté se demande à la main
+(`dashtop --json` dans un cron, un script, un `watch`).
+
+Sans le module, pour avoir seulement la commande :
+`environment.systemPackages = [ inputs.dashtop.packages.x86_64-linux.dashtop ];`.
 
 ### Thème Stylix
 
@@ -204,9 +209,10 @@ la main, et l'export horodaté se demande à la main (`dashtop --json` dans un c
   stylix.enable = true;
   stylix.base16Scheme = "${pkgs.base16-schemes}/share/themes/gruvbox-dark-hard.yaml";
 
-  services.dashtop = {
-    stylix = true;        # suffit à lui seul pour thémer le TUI
-    package = inputs.dashtop.packages.x86_64-linux.dashtop;   # stylix met le binaire dans le PATH
+  programs.dashtop = {
+    enable = true;        # le binaire dans le PATH
+    stylix = true;        # palette du thème système comme thème dashtop
+    package = inputs.dashtop.packages.x86_64-linux.dashtop;
   };
 }
 ```

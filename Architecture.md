@@ -275,10 +275,11 @@ Pas de plugin system, pas de DB, pas de telemetry.
 - CI : `.github/workflows/ci.yml` = `nix develop -c just check` (fmt + clippy `-D warnings` +
   nextest, snapshots `insta` compris), puis build des deux binaires musl et contrôle
   `file … | grep "statically linked"`, artifacts publiés.
-- NixOS : `nixosModules.default` (`nixos-module.nix`) = option `services.dashtop` (`package`,
-  `stylix`) : palette Stylix écrite dans `/etc/dashtop/config.toml` + binaire dans le PATH.
-  **Aucun service systemd, aucun utilisateur dédié** : le TUI se lance à la main, l'export se demande
-  à la main (`dashtop --json`).
+- NixOS : `nixosModules.default` (`nixos-module.nix`) = option `programs.dashtop` (`enable`,
+  `package`, `stylix`) : `enable` met le binaire dans le PATH, `stylix` écrit la palette Stylix dans
+  `/etc/dashtop/config.toml`. Namespace `programs.*` et non `services.*` : **le module ne déclare
+  aucun service systemd, aucun utilisateur dédié** — le TUI est une appli lancée à la main, l'export
+  se demande à la main (`dashtop --json`).
 - README : install, groupes requis (`docker`, `wheel`/`systemd-journal`), export `--json`,
   limites connues.
 
