@@ -126,6 +126,8 @@ tokio::main
   une seule couleur, donc la teinte change d'une rangée à l'autre — vert en bas, orange au milieu, rouge
   en haut, et une colonne basse reste verte du bas en haut. Le panneau « cœurs » (barres par cœur) et le
   panneau « graphe » de la sélection sont retirés : le header donne le CPU total et le nombre de cœurs.
+  Une rangée dont la source ne mesure pas le compteur (`net_bytes`/`write_bytes) = `None`) garde sa
+  place, **grise** (`t.muted`), marquée `non mesuré` : pas de points à 0, pas de hauteur variable.
 - **Règle** : une ligne de traits sépare les graphes des logs, dans la carte et dans la carte agrandie.
 
 - Clés : `q` quitter, `↑↓` (`j/k`) rangée de cartes, `←→` (`h/l`) colonne, `g/G` première/dernière,

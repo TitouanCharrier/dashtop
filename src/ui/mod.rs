@@ -459,9 +459,16 @@ fn render_card_graphs(frame: &mut Frame, graphs: Rect, app: &App, e: &Entity, ro
             .unwrap_or_default()
     };
     let width = (graphs.width as usize).saturating_sub(5);
+    // Un compteur que la source ne mesure pas (réseau par service, io de Podman) : la rangée garde sa
+    // place, grise et sans points. Jamais une carte qui change de hauteur selon l'entité.
+    let measured = |slot: usize| match slot {
+        2 => e.net_bytes.is_some(),
+        3 => e.write_bytes.is_some(),
+        _ => true,
+    };
     let lines: Vec<Line> = [("cpu", 0), ("net", 2), ("io", 3)]
         .iter()
-        .flat_map(|(label, slot)| bar_block(label, &points(*slot), width, rows, t))
+        .flat_map(|(label, slot)| bar_block(label, &points(*slot), width, rows, t, measured(*slot)))
         .collect();
     frame.render_widget(Paragraph::new(lines), graphs);
 }
@@ -543,7 +550,28 @@ fn bar_block(
     width: usize,
     height: usize,
     t: &Theme,
+    measured: bool,
 ) -> Vec<Line<'static>> {
+    if !measured {
+        return (0..height.max(1))
+            .map(|row| {
+                Line::from(vec![
+                    Span::styled(
+                        if row == 0 {
+                            format!("{label:5}")
+                        } else {
+                            " ".repeat(5)
+                        },
+                        Style::default().fg(t.muted),
+                    ),
+                    Span::styled(
+                        if row == 0 { "non mesuré" } else { "" },
+                        Style::default().fg(t.muted),
+                    ),
+                ])
+            })
+            .collect();
+    }
     let rows = graph::bars(points, width, height, t);
     if rows.is_empty() {
         return vec![Line::from(vec![
@@ -1451,6 +1479,58 @@ mod tests {
             })
             .filter_map(|c| c.style().fg)
             .collect()
+    }
+
+    /// Couleurs posées sur la ligne qui porte `needle` : bordures et cases vides comptées.
+    fn row_colors(app: &App, needle: &str) -> Vec<Color> {
+        let (w, h) = (120usize, 40usize);
+        let mut terminal = Terminal::new(TestBackend::new(w as u16, h as u16)).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        let content = terminal.backend().buffer().content();
+        (0..h)
+            .find(|&y| {
+                (0..w)
+                    .map(|x| content[y * w + x].symbol())
+                    .collect::<String>()
+                    .contains(needle)
+            })
+            .map(|y| {
+                (0..w)
+                    .filter_map(|x| {
+                        let cell = &content[y * w + x];
+                        (!matches!(cell.symbol(), " " | "│" | "║")).then(|| cell.style().fg)
+                    })
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Compteur que la source ne mesure pas : la rangée de graphe garde sa place, grise et sans points.
+    #[test]
+    fn un_compteur_non_mesure_grise_sa_rangee_de_graphe() {
+        let app = app_epingle(&["nginx.service"]);
+        let s = screen(&app, 120, 40);
+        for row in ["cpu ", "net  non mesuré", "io "] {
+            assert!(s.contains(row), "{row} : {s}");
+        }
+        let net = s.lines().find(|l| l.contains("net  non mesuré")).unwrap();
+        assert!(
+            !net.chars()
+                .any(|c| c as u32 >= 0x2800 && c as u32 <= 0x28ff),
+            "pas de points braille sur la rangée grise : {net}"
+        );
+        let t = &app.theme;
+        let net = row_colors(&app, "net  non mesuré");
+        assert!(
+            !net.is_empty() && net.iter().all(|c| *c == t.muted),
+            "rangée entièrement grise : {net:?}"
+        );
+        let cpu = row_colors(&app, "cpu ");
+        assert!(
+            cpu.iter().any(|c| *c != t.muted),
+            "la rangée mesurée garde ses points colorés : {cpu:?}"
+        );
     }
 
     /// Bordure à la couleur de l'état : verte en service, rouge pour la carte sortie.

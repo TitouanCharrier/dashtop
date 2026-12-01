@@ -151,7 +151,9 @@ que soit la police.
 Le réseau n'existe pas par service systemd : la carte l'écrit (`non mesuré`) au lieu d'inventer un
 chiffre — le cgroup n'a pas de compteur réseau, et systemd n'en attache (BPF, compteurs
 `IPIngressBytes`/`IPEgressBytes`) que sur les unités qui demandent `IPAccounting=yes` ; dashtop ne les
-lit pas. Le réseau des containers vient de l'API Docker/Podman : il manque quand le socket est fermé. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
+lit pas. Le réseau des containers vient de l'API Docker/Podman : il manque quand le socket est fermé. Un
+compteur que la source ne mesure pas garde **sa rangée de graphe en place, grise**, marquée
+`non mesuré` : jamais des points à 0, et jamais une carte qui change de hauteur selon l'entité. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
 premier (4 lectures de journal en parallèle maximum) ; il n'y a pas à passer sur chaque carte. Les
 lignes sont encadrées d'une case de marge de chaque côté, comme les graphes.
 

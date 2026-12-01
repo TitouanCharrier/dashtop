@@ -20,8 +20,8 @@ expression: render(&app)
 ║ █▄▄▄█ █▄▄▄▀     net non mesuré  pids 4         ║
 ║ █   █ █         io  non mesuré  rst 1          ║
 ║ cpu                                          ⣸ ║
-║ net                                          ⣀ ║
-║ io                                           ⣀ ║
+║ net  non mesuré                                ║
+║ io   non mesuré                                ║
 ║────────────────────────────────────────────────║
 ║ chargement des logs de api-legacy …            ║
 ║                                                ║
