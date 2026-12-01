@@ -111,12 +111,16 @@ Vue unique : les cartes épinglées. `/` ouvre la zone de recherche avec tous le
 de la machine, le filtre se tape directement, `Entrée` épingle la ligne courante (`*` = déjà épinglé),
 `Échap` referme. 8 cartes maximum, `d` vide l'écran.
 
+Le nom des services s'affiche **sans son extension** : `nginx`, pas `nginx.service` (les deux
+sources sont affichées côte à côte, `nginx · systemd` et `nginx · docker` ne se confondent pas ; la
+source sert bien à journalctl et au cgroup, et les épinglages écrits avec l'extension sont repris).
+
 L'ordre des cartes épinglées est écrit dans `~/.local/state/dashtop/layout.toml` à chaque `l` et `d`, et
 l'ouverture suivante démarre dessus. Pas dans `config.toml` : celui-là s'écrit à la main, l'app n'y
 touche jamais.
 
 ```
-┌ nginx.service ────────────────┐
+┌ nginx · systemd · Running ────┐
 │ █▄  █ cpu  12.5%  ram 35.0Mi │
 │ █▀▄ █ net non mesuré  pids 4  │
 │ █  ▀█ io  2.1Ki/s             │
@@ -130,7 +134,7 @@ touche jamais.
 
 L'ascii art d'une carte est **son nom entier** en demi-blocs (`▀ ▄ █`) : 5 points de large sur 6 de
 haut par signe, en 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa gauche
-(`nginx.service` → `█▄  █ ▄▀▀▀▀ …`). Le nom s'arrête à la dernière signe complète de la largeur de la
+(`nginx` → `█▄  █ ▄▀▀▀▀ …` = « ng »). Le nom s'arrête à la dernière signe complète de la largeur de la
 carte — la carte agrandie (`Entrée`) le prend en entier, le titre le donne toujours en clair. Tracés
 dessinés à la main sur une grille 5×6, dans l'esprit de `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL) :
 36 glyphes plus les séparateurs `.`, `-`, `_`, aucune table de mots-clés à tenir, et des pleins quelle

@@ -565,7 +565,7 @@ fn la_recherche_epingle_puis_la_carte_affiche_les_logs() {
     k!(KeyCode::Enter);
     assert!(app.detail, "Entrée agrandit les logs de la carte");
     assert!(
-        screen(&app, 120, 40).contains("logs 9f1c"),
+        screen(&app, 120, 40).contains("logs grafana"),
         "les logs prennent la moitié basse"
     );
     k!(KeyCode::Char('d'));

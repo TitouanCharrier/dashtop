@@ -374,7 +374,7 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
     let art = badge::badge(&e.name, (head.width as usize).saturating_sub(STATS_W));
     let points = |slot: usize| -> Vec<f64> {
         app.series
-            .get(&e.name)
+            .get(&e.unit)
             .map(|r| r.iter().map(|p| p[slot]).collect())
             .unwrap_or_default()
     };
@@ -439,7 +439,7 @@ fn render_card_graphs(frame: &mut Frame, graphs: Rect, app: &App, e: &Entity, ro
     let t = &app.theme;
     let points = |slot: usize| -> Vec<f64> {
         app.series
-            .get(&e.name)
+            .get(&e.unit)
             .map(|r| r.iter().map(|p| p[slot]).collect())
             .unwrap_or_default()
     };
@@ -489,12 +489,12 @@ fn render_card_logs(frame: &mut Frame, logs: Rect, app: &App, e: &Entity) {
                     .get(unit)
                     .cloned()
                     .or_else(|| app.log_error.clone())
-                    .unwrap_or_else(|| format!("chargement des logs de {unit} …")),
+                    .unwrap_or_else(|| format!("chargement des logs de {} …", e.name)),
                 Style::default().fg(t.bad),
             ))]
         }
         _ => vec![Line::from(Span::styled(
-            format!("chargement des logs de {unit} …"),
+            format!("chargement des logs de {} …", e.name),
             Style::default().fg(t.muted),
         ))],
     };
@@ -589,7 +589,12 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
                     if pinned { "* " } else { "  " },
                     Style::default().fg(t.accent),
                 ),
-                Span::styled(format!("{:<26}", e.name), Style::default().fg(t.ink)),
+                // Le nom des services perd son extension : la source les distingue, « nginx »
+                // (systemd) n'est pas « nginx » (docker).
+                Span::styled(
+                    format!("{:<26}", format!("{}  {}", e.name, e.source)),
+                    Style::default().fg(t.ink),
+                ),
                 Span::styled(
                     format!("{:<9}", format!("{:?}", e.status)),
                     Style::default().fg(status_color(t, e.status)),
@@ -668,6 +673,12 @@ fn status_cell(e: &Entity) -> String {
 fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     let unit = app.logs_open.clone().unwrap_or_default();
+    let name = app
+        .entities
+        .iter()
+        .find(|e| e.unit == unit)
+        .map(|e| e.name.as_str())
+        .unwrap_or(&unit);
     let needle = app.log_query.to_lowercase();
     let hits = app.log_matches().len();
     let total = app.log_lines.len();
@@ -675,7 +686,7 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
     let cells: Vec<(String, Style)> = match &app.log_error {
         Some(reason) => vec![(reason.clone(), Style::default().fg(t.bad))],
         None if app.log_lines.is_empty() => vec![(
-            format!("chargement des logs de {unit} …"),
+            format!("chargement des logs de {name} …"),
             Style::default().fg(t.muted),
         )],
         None => app
@@ -699,10 +710,10 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
             .collect(),
     };
     let title = match (app.log_query.is_empty(), total) {
-        (true, 0) => format!(" logs {unit} "),
-        (true, _) => format!(" logs {unit} · ligne {}/{} ", app.log_scroll + 1, total),
+        (true, 0) => format!(" logs {name} "),
+        (true, _) => format!(" logs {name} · ligne {}/{} ", app.log_scroll + 1, total),
         (false, _) => format!(
-            " logs {unit} · {} pour « {needle} » ",
+            " logs {name} · {} pour « {needle} » ",
             if hits == 0 {
                 "aucune ligne".to_string()
             } else {
@@ -1543,6 +1554,7 @@ mod tests {
         Entity {
             net_bytes: Some(9_000),
             write_bytes: Some(4_000),
+            source: "docker",
             ..service(name, 7.5, 20_000_000, Status::Running)
         }
     }
@@ -1619,6 +1631,7 @@ mod tests {
         assert!(zone.contains("rechercher et épingler"), "{zone}");
         assert!(zone.contains("* grafana"), "{zone}");
         assert!(zone.contains("nginx.service"), "{zone}");
+        assert!(zone.contains("grafana  docker"), "{zone}");
         assert!(zone.contains("épingle"), "{zone}");
         app.filter = "nginx".into();
         assert_eq!(app.picker_rows().len(), 1, "le filtre porte sur la zone");

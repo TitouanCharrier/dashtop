@@ -27,8 +27,8 @@ pub enum Status { Failed, Starting, Running, Exited, Unknown }   // ordre = rang
 /// Une ligne du dashboard. Plat, rempli par la source, jamais recomposé par l'UI.
 pub struct Entity {
     pub kind: Kind,
-    pub name: String,                 // nginx.service | infra-grafana
-    pub unit: String,                 // id technique (unité systemd, id container)
+    pub name: String,                 // nom affiché : nginx (sans .service) | infra-grafana
+    pub unit: String,                 // clé technique : nginx.service | id container (journalctl, cgroup)
     pub status: Status,
     pub cpu_pct: f64,                 // échelle par cœur : 100.0 = un cœur saturé
     pub cpu_usage_usec: u64,          // compteur cumulatif brut, 0 si la source a déjà le %
@@ -140,7 +140,8 @@ tokio::main
   d'épinglage. `/` ouvre la zone de recherche : tous les services et containers de la machine, filtre
   tapé, flèches, `Entrée` épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages
   vivent dans le processus, pas dans la config.
-- **Carte** : ascii art = **le nom entier** en demi-blocs (`▀ ▄ █`), 5 colonnes sur 3 rangées par signe
+- **Carte** : le nom s'affiche sans l'extension de l'unité (`nginx`), la clé des séries et des logs
+  est `unit` (unique : un service et un container peuvent porter le même nom). ASCII art = **le nom entier** en demi-blocs (`▀ ▄ █`), 5 colonnes sur 3 rangées par signe
   (5 points de large sur 6 de haut), une case de marge à sa gauche, coupé à la dernière signe complète
   de la largeur — tracés à la main d'après `smbraille.tlf` (TOIlet, Sam Hocevar, WTFPL ; case 16 de
   `TODO.md`), 36 glyphes + `.` `-` `_`. **Sa couleur est celle de l'état** (`status_color`) : `good` en

@@ -308,7 +308,9 @@ pub fn entity(unit: &str, p: &UnitProps, stats: Option<CgroupStats>) -> Entity {
     });
     Entity {
         kind: Kind::Service,
-        name: unit.to_string(),
+        // Le nom s'affiche sans l'extension : « nginx », pas « nginx.service ». `unit` garde
+        // l'unité complète, c'est la clé de journalctl et du cgroup.
+        name: unit.trim_end_matches(".service").to_string(),
         unit: unit.to_string(),
         status,
         cpu_pct: 0.0,
@@ -371,6 +373,7 @@ mod tests {
         assert_eq!(e.kind, Kind::Service);
         assert_eq!(e.source, "systemd");
         assert_eq!(e.unit, "nginx.service");
+        assert_eq!(e.name, "nginx", "le nom s'affiche sans l'extension");
         assert_eq!(e.status, Status::Running);
         assert_eq!(e.restarts, 3);
         assert_eq!(e.mem_bytes, 36_700_160);
@@ -548,6 +551,13 @@ mod tests {
             entities.iter().all(|e| e.kind == Kind::Service),
             "{entities:?}"
         );
-        assert!(entities.iter().all(|e| e.name.ends_with(".service")));
+        // Le nom s'affiche sans extension, l'unité la garde (journalctl, cgroup).
+        assert!(
+            entities
+                .iter()
+                .all(|e| e.unit.ends_with(".service")
+                    && e.name == e.unit.trim_end_matches(".service")),
+            "{entities:?}"
+        );
     }
 }

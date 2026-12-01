@@ -150,14 +150,15 @@ impl App {
         self.sync_logs();
     }
 
-    /// Anneau CPU/RAM/réseau/écriture par entité, ce que dessinent le graphe et les cartes.
+    /// Anneau CPU/RAM/réseau/écriture par entité, indexé sur `unit` (unique : un service et un
+    /// container peuvent porter le même nom affiché).
     /// Les octets/s viennent des compteurs cumulatifs de la source, sur l'écart entre deux
     /// échantillons ; une source sans compteur donne 0, jamais une valeur inventée.
     /// `shortcut: seules les entités collectées (borne `limit`) ont une série ; 40 entités =
     /// ~400 ko. À borner par nom si le `limit` devient inutilement grand`.
     fn push_series(&mut self, dt: f64) {
         for e in &self.entities {
-            let prev = self.counters.get(&e.name).copied();
+            let prev = self.counters.get(&e.unit).copied();
             let net = e.net_bytes.unwrap_or(0);
             let write = e.write_bytes.unwrap_or(0);
             let (net_rate, write_rate) = match prev {
@@ -168,8 +169,8 @@ impl App {
                 // Premier échantillon de l'entité : le taux n'existe pas encore.
                 None => (0.0, 0.0),
             };
-            self.counters.insert(e.name.clone(), (net, write));
-            let ring = self.series.entry(e.name.clone()).or_default();
+            self.counters.insert(e.unit.clone(), (net, write));
+            let ring = self.series.entry(e.unit.clone()).or_default();
             if ring.len() == SERIES_LEN {
                 ring.pop_front();
             }
@@ -177,9 +178,9 @@ impl App {
         }
         // Les entités supprimées ne laissent pas traîner 300 points.
         if self.series.len() > self.entities.len() + 128 {
-            let live: HashSet<&str> = self.entities.iter().map(|e| e.name.as_str()).collect();
-            self.series.retain(|name, _| live.contains(name.as_str()));
-            self.counters.retain(|name, _| live.contains(name.as_str()));
+            let live: HashSet<&str> = self.entities.iter().map(|e| e.unit.as_str()).collect();
+            self.series.retain(|unit, _| live.contains(unit.as_str()));
+            self.counters.retain(|unit, _| live.contains(unit.as_str()));
         }
     }
 

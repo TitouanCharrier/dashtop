@@ -52,7 +52,14 @@ fn read_pins(path: &Path) -> Vec<String> {
         }
     };
     match toml::from_str::<Layout>(&text) {
-        Ok(l) => l.pins,
+        // Les épinglages écrits quand le nom portait son extension retrouvent leur carte.
+        // shortcut: un container nommé « x.service » perd son épinglage, cas nommé à la main ;
+        // retirer la ligne si les épinglages sont stockés sur l'unité.
+        Ok(l) => l
+            .pins
+            .iter()
+            .map(|p| p.trim_end_matches(".service").to_string())
+            .collect(),
         Err(e) => {
             // Un layout.toml de travers = grille vide, et le journal dit lequel.
             tracing::warn!("{} : {e}", path.display());
@@ -85,6 +92,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_pins(&path), pins);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Le nom des services a perdu son extension : les épinglages écrits avant gardent leur carte.
+    #[test]
+    fn un_epingle_avec_son_extension_retrouve_sa_carte() {
+        let path = temp("migration");
+        std::fs::write(&path, "pins = [\"nginx.service\", \"grafana\"]\n").unwrap();
+        assert_eq!(read_pins(&path), ["nginx", "grafana"]);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
