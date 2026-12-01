@@ -132,7 +132,10 @@ touche jamais.
 ╰───────────────────────────────╯
 ```
 
-Tous les cadres sont **arrondis** (`╭ ╮ ╰ ╯`), comme bashtop.
+Les cadres sont **arrondis** (`╭ ╮ ╰ ╯`), comme bashtop. **La bordure d'une carte porte la couleur
+de son état** : verte en service, jaune en démarrage, rouge arrêté/sorti/échoué. La carte **sélectionnée**
+se reconnaît à sa **bordure double** (`╔ ╗ ╚ ╝`) à pleine couleur, les autres restent arrondies et
+**estompées** — la sélection ne dépend d'aucune couleur, elle se voit aussi en noir et blanc.
 
 L'ascii art d'une carte est **son nom entier** en demi-blocs (`▀ ▄ █`) : 5 points de large sur 6 de
 haut par signe, en 5 colonnes de terminal sur 3 rangées, avec une case de marge à sa gauche

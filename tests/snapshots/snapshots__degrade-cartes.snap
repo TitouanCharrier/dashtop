@@ -15,20 +15,20 @@ expression: render(&app)
 │journalctl absent : logs indisponibles sur cet hôte                                               │
 │                                                                                                  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ api-legacy · docker · Exited ──────────────────╮
-│ ▄▀▀▀▄ █▀▀▀▄     cpu  12.5%  ram 35.0Mi  up 2h00│
-│ █▄▄▄█ █▄▄▄▀     net non mesuré  pids 4         │
-│ █   █ █         io  non mesuré  rst 1          │
-│ cpu                                          ⣸ │
-│ net                                          ⣀ │
-│ io                                           ⣀ │
-│────────────────────────────────────────────────│
-│ chargement des logs de api-legacy …            │
-│                                                │
-│                                                │
-│                                                │
-│                                                │
-│                                                │
-│                                                │
-╰────────────────────────────────────────────────╯
+╔ api-legacy · docker · Exited ══════════════════╗
+║ ▄▀▀▀▄ █▀▀▀▄     cpu  12.5%  ram 35.0Mi  up 2h00║
+║ █▄▄▄█ █▄▄▄▀     net non mesuré  pids 4         ║
+║ █   █ █         io  non mesuré  rst 1          ║
+║ cpu                                          ⣸ ║
+║ net                                          ⣀ ║
+║ io                                           ⣀ ║
+║────────────────────────────────────────────────║
+║ chargement des logs de api-legacy …            ║
+║                                                ║
+║                                                ║
+║                                                ║
+║                                                ║
+║                                                ║
+║                                                ║
+╚════════════════════════════════════════════════╝
 q quitter · ↑↓ rangée · ←→ carte · Entrée carte · s tri · t thème · ? aide

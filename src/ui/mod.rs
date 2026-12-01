@@ -306,18 +306,25 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
 /// Les compteurs de la carte (« cpu 12.5%  ram 35.0Mi  up 2h00 ») : ce qui reste au nom en art.
 const STATS_W: usize = 31;
 
-/// Cadre de la carte : titre = nom · source · état, bordure accentuée sur la carte sélectionnée.
+/// Cadre de la carte : bordure et titre à la couleur de l'état (vert en service, jaune en
+/// démarrage, rouge arrêté/sorti/échoué). La sélection ne se lit pas à la couleur : la carte
+/// sélectionnée prend une bordure DOUBLE pleine, les autres restent arrondies et estompées.
 fn card_block(e: &Entity, t: &Theme, selected: bool) -> Block<'static> {
+    let state = status_color(t, e.status);
     Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(if selected {
+            BorderType::Double
+        } else {
+            BorderType::Rounded
+        })
         .title(format!(" {} · {} · {} ", e.name, e.source, status_cell(e)))
-        .title_style(
-            Style::default()
-                .fg(status_color(t, e.status))
-                .add_modifier(Modifier::BOLD),
-        )
-        .border_style(Style::default().fg(if selected { t.accent } else { t.muted }))
+        .title_style(Style::default().fg(state).add_modifier(Modifier::BOLD))
+        .border_style(Style::default().fg(state).add_modifier(if selected {
+            Modifier::BOLD
+        } else {
+            Modifier::DIM
+        }))
 }
 
 /// Carte épinglée : compteurs, trois graphes (CPU, réseau, écriture disque), règle, logs.
@@ -1072,7 +1079,8 @@ mod tests {
                 .into_iter()
                 .filter(|r| {
                     let line = r.trim_end();
-                    line.chars().all(|c| matches!(c, '─' | '│')) && line.matches('─').count() >= 8
+                    line.chars().all(|c| matches!(c, '─' | '│' | '║'))
+                        && line.matches('─').count() >= 8
                 })
                 .count();
             assert!(rules >= 1, "détail {detail} : {:?}", rows(&app, 110, 30));
@@ -1416,6 +1424,63 @@ mod tests {
         assert_eq!(status_color(&t, Status::Failed), t.bad, "failed : rouge");
     }
 
+    /// Couleurs posées sur les glyphes de cadre : ce que le terminal recevra.
+    fn border_colors(app: &App, w: u16, h: u16) -> Vec<Color> {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.symbol(),
+                    "╭" | "╮"
+                        | "╰"
+                        | "╯"
+                        | "─"
+                        | "│"
+                        | "╔"
+                        | "╗"
+                        | "╚"
+                        | "╝"
+                        | "═"
+                        | "║"
+                )
+            })
+            .filter_map(|c| c.style().fg)
+            .collect()
+    }
+
+    /// Bordure à la couleur de l'état : verte en service, rouge pour la carte sortie.
+    #[test]
+    fn la_bordure_porte_la_couleur_de_letat() {
+        let mut app = app_epingle(&["nginx.service", "grafana"]);
+        app.entities.get_mut(1).unwrap().status = Status::Exited;
+        let t = &app.theme;
+        let colors = border_colors(&app, 120, 40);
+        assert!(
+            colors.contains(&t.good),
+            "carte en service : verte : {colors:?}"
+        );
+        app.entities.get_mut(0).unwrap().status = Status::Failed;
+        let colors = border_colors(&app, 120, 40);
+        assert!(
+            colors.contains(&t.bad),
+            "carte échouée : rouge : {colors:?}"
+        );
+    }
+
+    /// La sélection se lit à la bordure double, pas à la couleur.
+    #[test]
+    fn la_carte_selectionnee_est_en_bordure_double() {
+        let app = app_epingle(&["nginx.service", "grafana"]);
+        let s = screen(&app, 120, 40);
+        assert!(s.contains("╔") && s.contains("║"), "sélection double : {s}");
+        assert!(s.contains("╭"), "carte non sélectionnée arrondie : {s}");
+    }
+
     /// Cadres arrondis comme bashtop, dans la carte comme dans les panneaux.
     #[test]
     fn les_cadres_sont_arrondis() {
@@ -1439,14 +1504,14 @@ mod tests {
         let rows = rows(&app, 120, 40);
         let line = rows.iter().find(|r| r.contains("Started nginx")).unwrap();
         let chars: Vec<char> = line.chars().collect();
-        let border = chars.iter().position(|&c| c == '│').unwrap();
+        let border = chars.iter().position(|&c| matches!(c, '│' | '║')).unwrap();
         assert_eq!(chars[border + 1], ' ', "marge gauche : {line}");
         let shown: String = chars[border + 2..].iter().collect();
         assert!(
             shown.starts_with("Jul 06"),
             "les logs commencent après la marge : {line}"
         );
-        let right = chars.iter().rposition(|&c| c == '│').unwrap();
+        let right = chars.iter().rposition(|&c| matches!(c, '│' | '║')).unwrap();
         assert_eq!(chars[right - 1], ' ', "marge droite : {line}");
     }
 
@@ -1460,13 +1525,13 @@ mod tests {
             .find(|r| r.contains("cpu") && r.contains("série"))
             .unwrap();
         let chars: Vec<char> = line.chars().collect();
-        let border = chars.iter().position(|&c| c == '│').unwrap();
+        let border = chars.iter().position(|&c| matches!(c, '│' | '║')).unwrap();
         assert_eq!(chars[border + 1], ' ', "marge gauche : {line}");
         assert!(
             chars[border + 2..].starts_with(&['c', 'p', 'u'][..]),
             "le label commence après la marge : {line}"
         );
-        let right = chars.iter().rposition(|&c| c == '│').unwrap();
+        let right = chars.iter().rposition(|&c| matches!(c, '│' | '║')).unwrap();
         assert_eq!(chars[right - 1], ' ', "marge droite : {line}");
     }
 
