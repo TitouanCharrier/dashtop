@@ -1,7 +1,7 @@
 //! Graphe en aire braille, copié de btop (`src/btop_draw.cpp`, table `braille_up`) : une cellule
 //! porte deux échantillons consécutifs, chacun quantifié sur 5 niveaux, la table des 25 cellules
-//! encode le passage de la valeur précédente à la valeur courante. Zéro reste visible (1er niveau,
-//! comme `graph_no_zero`), et une série courte laisse la gauche du panneau en espace.
+//! encode le passage de la valeur précédente à la valeur courante. Le zéro reste visible dans la
+//! rangée du bas (`graph_no_zero`), et une série courte laisse la gauche du panneau en espace.
 
 use ratatui::style::Color;
 
@@ -24,15 +24,19 @@ pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(Stri
     let start = points.len().saturating_sub(count);
     let series = &points[start..];
     let pct = |v: f64| v / max * 100.0;
-    // Btop : marge 0,3 sur une ligne, 0,1 au-delà, et le zéro ne descend jamais sous le niveau 1.
+    // Btop : marge 0,3 sur une ligne, 0,1 au-delà. `graph_no_zero` ne vaut que pour la rangée du bas
+    // (`horizon == height - 1`) : dans les rangées du haut, une valeur sous sa bande reste vide, sans
+    // quoi chaque rangée se dessine comme un graphe d'une ligne posé au-dessus du suivant.
     let m = if height == 1 { 0.3 } else { 0.1 };
-    let quant = |v: f64, high: f64, low: f64| -> usize {
+    let quant = |v: f64, high: f64, low: f64, floor: usize| -> usize {
         if v >= high {
             4
         } else if v <= low {
-            1
+            floor
         } else {
-            ((v - low) * 4.0 / (high - low) + m).round().clamp(1.0, 4.0) as usize
+            ((v - low) * 4.0 / (high - low) + m)
+                .round()
+                .clamp(floor as f64, 4.0) as usize
         }
     };
     let mut last = if start > 0 {
@@ -63,7 +67,8 @@ pub fn bars(points: &[f64], width: usize, height: usize, t: &Theme) -> Vec<(Stri
         cellmax[cell] = cellmax[cell].max(last.max(cur));
         for (h, line) in grid.iter_mut().enumerate() {
             let (high, low) = bands[h];
-            line[cell] = BRAILLE[quant(last, high, low) * 5 + quant(cur, high, low)];
+            let floor = if h == height - 1 { 1 } else { 0 };
+            line[cell] = BRAILLE[quant(last, high, low, floor) * 5 + quant(cur, high, low, floor)];
         }
         last = cur;
     }
@@ -103,12 +108,15 @@ mod tests {
         assert_eq!(rows[0].0.chars().next().unwrap(), '⣀');
     }
 
+    /// Un graphe de deux rangées se remplit du bas vers le haut : mi-charge = une rangée, charge
+    /// pleine = les deux. La rangée du haut rend la valeur vide au-dessus de sa bande, jamais un
+    /// premier niveau (btop : `graph_no_zero` ne vaut que pour la rangée du bas).
     #[test]
     fn le_remplissage_monte_de_la_ligne_du_bas_vers_celle_du_haut() {
         // Deux cellules sur deux lignes : mi-charge à gauche, pleine à droite.
         let rows = bars(&[0.5, 0.5, 1.0, 1.0], 2, 2, &t());
         assert_eq!(rows[1].0, "⣿⣿", "ligne du bas : {}", rows[1].0);
-        assert_eq!(rows[0].0, "⣀⣿", "ligne du haut : {}", rows[0].0);
+        assert_eq!(rows[0].0, " ⣿", "ligne du haut : {}", rows[0].0);
     }
 
     #[test]
