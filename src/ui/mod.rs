@@ -382,6 +382,20 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
         0
     };
     let art = badge::badge(&e.name, badge_w as usize);
+    // Les compteurs collent à l'art : la largeur demandée au badge est un plafond de signes, pas la
+    // largeur de l'art (une carte de 200 colonnes n'envoie pas « cpu 12,5 % » au bord droit).
+    // L'art garde sa case de marge, plus deux cases avant les compteurs.
+    let art_w = if badge_w == 0 {
+        0
+    } else {
+        (3 + art
+            .iter()
+            .map(|l| l.trim_end().chars().count())
+            .max()
+            .unwrap_or(0) as u16)
+            // Jamais au prix des compteurs : il reste toujours `STATS_W` colonnes pour eux.
+            .min(badge_w)
+    };
     // Le dernier échantillon suffit aux compteurs : ils affichent le débit courant, pas la série.
     let rate = |slot: usize| {
         fmt_bytes(
@@ -393,7 +407,7 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
         )
     };
     let [art_area, stats_area] =
-        Layout::horizontal([Constraint::Length(badge_w), Constraint::Min(1)]).areas(head);
+        Layout::horizontal([Constraint::Length(art_w), Constraint::Min(1)]).areas(head);
     let art_lines: Vec<Line> = art
         .iter()
         .map(|l| {
@@ -1095,6 +1109,27 @@ mod tests {
         app.log_error = Some("journalctl : absent sur cet hôte".into());
         let s = screen(&app, 110, 30);
         assert!(s.contains("journalctl : absent sur cet hôte"), "{s}");
+    }
+
+    /// Sur une carte large, les compteurs suivent l'art : la largeur demandée au badge est un
+    /// plafond de signes, pas la place qu'occupent les signes.
+    #[test]
+    fn les_compteurs_suivent_l_art_sur_carte_large() {
+        let mut app = app_with_host();
+        app.entities = vec![service("nginx", 1.0, 1024, Status::Running)];
+        app.pinned = vec!["nginx".into()];
+        app.detail = true;
+
+        let rows = rows(&app, 200, 50);
+        let line = rows
+            .iter()
+            .find(|r| r.contains("ram 1.0Ki"))
+            .expect("les compteurs cpu/ram/up");
+        let head = &line[..line.find("cpu").unwrap()];
+        let art_w = head.trim_end().chars().count();
+        assert!(art_w > 10, "l'art du nom occupe sa place : {line}");
+        let gap = head.chars().count() - art_w;
+        assert!(gap <= 3, "écart entre l'art et les compteurs : {gap}");
     }
 
     /// Une règle de traits sépare les graphes des logs, dans la carte comme en carte agrandie.
