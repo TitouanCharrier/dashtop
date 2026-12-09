@@ -8,12 +8,15 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 use crate::host;
 use crate::source::{sort_entities, Entity, Snapshot, SortKey, Source, SourceStatus};
-use sysinfo::System;
+use sysinfo::{Disks, System};
 
 const SOURCE_TIMEOUT: Duration = Duration::from_millis(900);
+/// Borne de l'échantillon hôte : un montage arrêté (NFS mort) bloque `statvfs` sans fin.
+const HOST_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct CpuRates {
     prev: HashMap<String, (u64, Instant)>,
@@ -64,8 +67,10 @@ pub async fn run(
 ) {
     let n_cpu = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut rates = CpuRates::new(n_cpu);
-    let (system, hostname) = host::init();
+    let (system, disks, hostname) = host::init();
     let mut system = Some(system);
+    let mut disks = Some(disks);
+    let mut host_task = HostTask::new();
 
     // Premier échantillon sans attendre l'interval : les cartes épinglées se peuplent dès le
     // démarrage, pas une intervalle plus tard.
@@ -81,10 +86,8 @@ pub async fn run(
             }
         }
         first = false;
-        // `shortcut: la collecte d'une source est séquentielle (inspect + stats par container)
-        // ; ~300 containers déborderont le timeout, à paralleliser si ce parc existe`.
         // Échantillonnage concourant : une source lente ne bloque pas les autres.
-        let sampled = futures::future::join_all(sources.iter().map(|s| async move {
+        let sampled = futures_util::future::join_all(sources.iter().map(|s| async move {
             match tokio::time::timeout(SOURCE_TIMEOUT, s.sample()).await {
                 Ok(entities) => (None, entities),
                 Err(_) => {
@@ -122,7 +125,7 @@ pub async fn run(
 
         let snapshot = Snapshot {
             taken: Instant::now(),
-            host: sample_host(&mut system, &hostname).await,
+            host: host_task.sample(&mut system, &mut disks, &hostname).await,
             entities,
             sources: statuses,
         };
@@ -135,23 +138,61 @@ pub async fn run(
 
 /// Stats de l'hôte hors des threads du loop : `sample` lit `/proc` et fait un `statvfs` par
 /// montage, et un montage réseau arrêté bloque `statvfs` sans fin.
-async fn sample_host(system: &mut Option<System>, name: &str) -> host::Host {
-    let sys = system.take().unwrap_or_else(host::system);
-    let name = name.to_string();
-    match tokio::task::spawn_blocking(move || {
-        let mut sys = sys;
-        let host = host::sample(&mut sys, &name);
-        (sys, host)
-    })
-    .await
-    {
-        Ok((sys, host)) => {
-            *system = Some(sys);
-            host
+///
+/// Un seul échantillon en vol : relancer un `spawn_blocking` par tick sur un montage bloqué
+/// empilerait des threads bloquants jusqu'à épuiser la pool. Au timeout, les dernières stats
+/// connues restent à l'écran plutôt que de geler le tableau de bord.
+struct HostTask {
+    handle: Option<JoinHandle<(System, Disks, host::Host)>>,
+    last: Option<host::Host>,
+}
+
+impl HostTask {
+    fn new() -> Self {
+        Self {
+            handle: None,
+            last: None,
         }
-        Err(e) => {
-            tracing::warn!("statistiques de l'hôte : {e}");
-            host::Host::default()
+    }
+
+    async fn sample(
+        &mut self,
+        system: &mut Option<System>,
+        disks: &mut Option<Disks>,
+        name: &str,
+    ) -> host::Host {
+        // Un échantillon déjà en vol et non terminé = montage bloquant : ne pas empiler.
+        if self.handle.as_ref().is_some_and(|h| !h.is_finished()) {
+            return self.last.clone().unwrap_or_default();
+        }
+        let sys = system.take().unwrap_or_else(host::system);
+        let dsk = disks.take().unwrap_or_else(Disks::new_with_refreshed_list);
+        let name = name.to_string();
+        let mut handle = tokio::task::spawn_blocking(move || {
+            let mut sys = sys;
+            let mut dsk = dsk;
+            let host = host::sample(&mut sys, &mut dsk, &name);
+            (sys, dsk, host)
+        });
+        // `&mut handle` : le handle reste conservé (une tâche en vol ne se relance pas), sans
+        // le consommer.
+        let result = tokio::time::timeout(HOST_TIMEOUT, &mut handle).await;
+        self.handle = Some(handle);
+        match result {
+            Ok(Ok((sys, dsk, host))) => {
+                *system = Some(sys);
+                *disks = Some(dsk);
+                self.last = Some(host.clone());
+                host
+            }
+            Ok(Err(e)) => {
+                tracing::warn!("statistiques de l'hôte : {e}");
+                self.last.take().unwrap_or_default()
+            }
+            Err(_) => {
+                tracing::warn!("statistiques de l'hôte : timeout (montage bloquant ?)");
+                self.last.clone().unwrap_or_default()
+            }
         }
     }
 }

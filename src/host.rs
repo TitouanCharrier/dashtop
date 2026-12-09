@@ -79,8 +79,9 @@ fn self_proc() -> (f64, u64, u64, String) {
     )
 }
 
-/// Le `System` vit dans le collecteur entre les tours : un pourcentage CPU a besoin de la
-/// mesure précédente, comme le delta du collecteur pour les entités.
+/// Le `System` et la liste des `Disks` vivent dans le collecteur entre les tours : un pourcentage
+/// CPU a besoin de la mesure précédente, comme le delta du collecteur pour les entités, et un
+/// `statvfs` par montage à chaque tick coûte des milliers de syscalls sur un serveur bien monté.
 pub fn system() -> System {
     System::new_with_specifics(
         RefreshKind::nothing()
@@ -89,16 +90,17 @@ pub fn system() -> System {
     )
 }
 
-pub fn init() -> (System, String) {
-    (system(), hostname())
+pub fn init() -> (System, Disks, String) {
+    (system(), Disks::new_with_refreshed_list(), hostname())
 }
 
-pub fn sample(system: &mut System, name: &str) -> Host {
+pub fn sample(system: &mut System, disks: &mut Disks, name: &str) -> Host {
     system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage());
     system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
 
-    let mut disks = Disks::new_with_refreshed_list();
-    disks.refresh(false);
+    // Un seul scan par tick : rescanne /proc/mounts, resurveille les montages existants et retire
+    // ceux qui ont disparu (`remove_not_listed_disks = true`), comme un `new_with_refreshed_list`.
+    disks.refresh(true);
     // Le disque du serveur = celui qui porte « / ». Les montages séparés sont pour le détail
     // par entité, hors périmètre v0.
     let disk = disks
@@ -153,11 +155,11 @@ mod tests {
 
     #[test]
     fn echantillon_sur_la_machine_courante() {
-        let (mut system, name) = init();
+        let (mut system, mut disks, name) = init();
         // Le CPU a besoin de deux mesures : sysinfo demande un intervalle, le collecteur a
         // son tick (>= 50 ms) bien au-delà.
         std::thread::sleep(Duration::from_millis(250));
-        let host = sample(&mut system, &name);
+        let host = sample(&mut system, &mut disks, &name);
         assert!(host.mem.total > 0, "{host:?}");
         assert!(!host.cores.is_empty(), "{host:?}");
         // Un sandbox peut ne montrer aucun montage exploitable : le header affiche alors « - ».
@@ -176,7 +178,7 @@ mod tests {
 
     #[test]
     fn hostname_lu_ou_repli() {
-        let (_, name) = init();
+        let (_, _, name) = init();
         match std::fs::read_to_string("/proc/sys/kernel/hostname") {
             Ok(s) => assert_eq!(name, s.trim()),
             Err(_) => assert!(name.is_empty(), "repli = vide, jamais de panique"),

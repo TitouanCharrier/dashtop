@@ -607,6 +607,11 @@ fn inset_x(area: Rect) -> Rect {
 /// La ligne entière ne se copie que quand elle déborde.
 fn trim_line(line: &str, width: u16) -> Cow<'_, str> {
     let limit = width as usize;
+    // Le compte d'octets est ≥ au compte de caractères : une ligne qui tient en octets tient en
+    // caractères, sans scanner. Le scan complet ne reste que pour les lignes réellement longues.
+    if line.len() <= limit {
+        return Cow::Borrowed(line);
+    }
     if line.chars().count() <= limit {
         return Cow::Borrowed(line);
     }
@@ -665,10 +670,12 @@ fn bar_block(
         .map(|(row, (text, colors))| {
             Line::from(
                 std::iter::once(label_span(row))
+                    // Les cellules sont déjà des `&'static str` (table de btop) : aucun Span ne
+                    // reproduce un String par cellule à chaque redraw.
                     .chain(
-                        text.chars()
+                        text.into_iter()
                             .zip(colors)
-                            .map(|(c, col)| Span::styled(c.to_string(), Style::default().fg(col))),
+                            .map(|(c, col)| Span::styled(c, Style::default().fg(col))),
                     )
                     .collect::<Vec<Span>>(),
             )
@@ -799,7 +806,8 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
         .find(|e| e.unit == unit)
         .map(|e| e.name.as_str())
         .unwrap_or(unit);
-    let needle = app.log_query.to_lowercase();
+    let needle: Vec<char> = app.log_query.to_lowercase().chars().collect();
+    let hit = |l: &str| !needle.is_empty() && crate::app::name_contains(l, &needle);
     let total = app.log_lines.len();
     let height = area.height.saturating_sub(2) as usize;
     let cells: Vec<(Cow<'_, str>, Style)> = match &app.log_error {
@@ -814,12 +822,11 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
             .skip(app.log_scroll)
             .take(height)
             .map(|l| {
-                let hit = !needle.is_empty() && l.to_lowercase().contains(&needle);
                 (
                     Cow::Borrowed(l.as_str()),
                     Style::default()
-                        .fg(if hit { t.warn } else { t.ink })
-                        .add_modifier(if hit {
+                        .fg(if hit(l) { t.warn } else { t.ink })
+                        .add_modifier(if hit(l) {
                             Modifier::BOLD
                         } else {
                             Modifier::empty()
@@ -833,18 +840,15 @@ fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
         (true, _) => format!(" logs {name} · ligne {}/{} ", app.log_scroll + 1, total),
         (false, _) => {
             // Le compte des lignes portant la recherche ne se fait que quand elle est tapée.
-            let hits = app
-                .log_lines
-                .iter()
-                .filter(|l| l.to_lowercase().contains(&needle))
-                .count();
+            let hits = app.log_lines.iter().filter(|l| hit(l)).count();
             format!(
-                " logs {name} · {} pour « {needle} » ",
+                " logs {name} · {} pour « {} » ",
                 if hits == 0 {
                     "aucune ligne".to_string()
                 } else {
                     hits.to_string()
-                }
+                },
+                app.log_query.to_lowercase()
             )
         }
     };

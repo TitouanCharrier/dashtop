@@ -1,6 +1,6 @@
 //! Binaire `dashtop` : arguments, journal, collecte, puis boucle de la lib.
 
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -135,7 +135,36 @@ impl<'a> MakeWriter<'a> for LogWriter {
     }
 }
 
+/// Journal borné : une source dégradée journalise un avertissement par tick, sans rotation le
+/// fichier grossit sans fin. Au démarrage, on ne garde que la fin (8 derniers Mo) : les dernières
+/// lignes sont les utiles au diagnostic. La première ligne, coupée en deux, est jetée.
+fn trim_log(path: &Path) {
+    const MAX: u64 = 8 * 1024 * 1024;
+    let Ok(mut file) = std::fs::OpenOptions::new().read(true).open(path) else {
+        return;
+    };
+    let Ok(len) = file.metadata().map(|m| m.len()) else {
+        return;
+    };
+    if len <= MAX {
+        return;
+    }
+    let tail = file.seek(io::SeekFrom::End(-(MAX as i64))).and_then(|_| {
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf)?;
+        Ok(buf)
+    });
+    let Ok(mut tail) = tail else {
+        return;
+    };
+    if let Some(pos) = tail.iter().position(|&b| b == b'\n') {
+        tail.drain(..=pos);
+    }
+    let _ = std::fs::write(path, &tail);
+}
+
 fn init_tracing(path: &Path) -> io::Result<()> {
+    trim_log(path);
     let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

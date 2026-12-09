@@ -252,10 +252,50 @@ pub fn cycle(name: &str) -> Theme {
 /// Dégradé bonne -> mauvaise pour les graphes : RGB vrai, ou 3 paliers ANSI sur un terminal sans
 /// truecolor (`ratatui` ne convertit pas les couleurs vraies).
 pub fn ramp(theme: &Theme, t: f64) -> Color {
-    if supports_truecolor() {
-        ramp_hsv(theme, t)
-    } else {
-        ansi_ramp(t)
+    Ramp::new(theme).color(t)
+}
+
+/// Les deux extrémités du dégradé, calculées une fois : `ramp` refait RGB→HSV à chaque appel,
+/// or les graphes l'appellent par cellule (largeur × rangées × cartes, à chaque redraw).
+/// Le dégradé passe par la **teinte**, sur le chemin court du cercle chromatique (vert -> jaune
+/// -> orange -> rouge) : les palettes sont des pastels, le milieu en RGB donne un beige lisible.
+pub struct Ramp {
+    h1: f64,
+    s1: f64,
+    v1: f64,
+    h2: f64,
+    s2: f64,
+    v2: f64,
+    truecolor: bool,
+}
+
+impl Ramp {
+    pub fn new(theme: &Theme) -> Self {
+        let (h1, s1, v1) = rgb_to_hsv(theme.good);
+        let (h2, s2, v2) = rgb_to_hsv(theme.bad);
+        Self {
+            h1,
+            s1,
+            v1,
+            h2,
+            s2,
+            v2,
+            truecolor: supports_truecolor(),
+        }
+    }
+
+    /// La couleur de `t` dans 0..1, hors bornes comprises. Identique bit à bit à `ramp`.
+    pub fn color(&self, t: f64) -> Color {
+        if self.truecolor {
+            let t = t.clamp(0.0, 1.0);
+            hsv_to_rgb(
+                hue_arc(self.h1, self.h2, t),
+                self.s1 + (self.s2 - self.s1) * t,
+                self.v1 + (self.v2 - self.v1) * t,
+            )
+        } else {
+            ansi_ramp(t)
+        }
     }
 }
 
@@ -269,17 +309,6 @@ fn ansi_ramp(t: f64) -> Color {
     } else {
         Color::Red
     }
-}
-
-/// Dégradé par la **teinte**, sur le chemin court du cercle chromatique (vert -> jaune -> orange
-/// -> rouge). Interpoler en RGB ne suffit pas : les palettes sont des pastels et le milieu du
-/// vert et du rouge de catppuccin donne un beige peu lisible. Saturation et valeur suivent des
-/// droites entre les deux bouts.
-fn ramp_hsv(theme: &Theme, t: f64) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    let (h1, s1, v1) = rgb_to_hsv(theme.good);
-    let (h2, s2, v2) = rgb_to_hsv(theme.bad);
-    hsv_to_rgb(hue_arc(h1, h2, t), s1 + (s2 - s1) * t, v1 + (v2 - v1) * t)
 }
 
 /// Chemin court du cercle chromatique entre deux teintes, non replié sur 0..360 : la pente est
@@ -527,10 +556,14 @@ mod tests {
     fn rampe_hsv_aux_bouts_et_en_teinte() {
         for name in NAMES {
             let theme = resolve(name, &empty());
+            // Le HSV est testé indépendamment du terminal : `Ramp` suit `COLORTERM`, ici on force
+            // le chemin vrai (les modules enfants lisent les champs privés).
+            let mut ramp = Ramp::new(&theme);
+            ramp.truecolor = true;
             // Bouts du dégradé : les couleurs de statut, à l'arrondi près.
             for (label, got, want) in [
-                (name, ramp_hsv(&theme, 0.0), theme.good),
-                (name, ramp_hsv(&theme, 1.0), theme.bad),
+                (name, ramp.color(0.0), theme.good),
+                (name, ramp.color(1.0), theme.bad),
             ] {
                 let (a, b) = (rgb(got), rgb(want));
                 assert!(
@@ -540,7 +573,7 @@ mod tests {
             }
             // Milieu : une couleur dense et saturée, pas le beige que donne l'interpolation RGB.
             // greyscale est volontairement sans teinte : ses dégradés restent gris.
-            let (r, g, b) = rgb(ramp_hsv(&theme, 0.5));
+            let (r, g, b) = rgb(ramp.color(0.5));
             let spread = r.max(g).max(b) - r.min(g).min(b);
             if name == "greyscale" {
                 assert!(spread < 30, "{name} : dégradé gris : {r},{g},{b}");
@@ -566,8 +599,10 @@ mod tests {
     #[test]
     fn rampe_sortie_bornee() {
         let t = Theme::default();
+        let mut ramp = Ramp::new(&t);
+        ramp.truecolor = true;
         for v in [-2.0, -0.5, 0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 9.0] {
-            let c = ramp_hsv(&t, v);
+            let c = ramp.color(v);
             let (r, g, b) = rgb(c);
             assert!(matches!(c, Color::Rgb(..)), "{v} : {c:?}");
             assert_ne!((r, g, b), (0, 0, 0), "{v} rend une couleur lisible");

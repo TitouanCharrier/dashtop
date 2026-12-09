@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bollard::container::LogsOptions;
 use bollard::Docker;
-use futures::{StreamExt, TryStreamExt};
+use futures_util::{StreamExt, TryStreamExt};
 use serde_json::Value;
 use tokio::process::Command;
 use tokio::time::timeout;

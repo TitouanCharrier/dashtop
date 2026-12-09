@@ -260,13 +260,11 @@ impl App {
     /// liste gelée qui a disparu de la collecte laisse sa ligne partir.
     pub fn picker_rows(&self) -> Vec<usize> {
         let pos = self.positions(|e| e.unit.as_str());
-        let needle = self.filter.to_lowercase();
+        let needle: Vec<char> = self.filter.to_lowercase().chars().collect();
         self.picker_units
             .iter()
             .filter_map(|unit| pos.get(unit.as_str()).copied())
-            .filter(|&i| {
-                needle.is_empty() || self.entities[i].name.to_lowercase().contains(&needle)
-            })
+            .filter(|&i| name_contains(&self.entities[i].name, &needle))
             .collect()
     }
 
@@ -353,14 +351,14 @@ impl App {
 
     /// Indices des lignes lues qui portent la recherche (insensible à la casse).
     pub fn log_matches(&self) -> Vec<usize> {
-        let needle = self.log_query.to_lowercase();
+        let needle: Vec<char> = self.log_query.to_lowercase().chars().collect();
         if needle.is_empty() {
             return Vec::new();
         }
         self.log_lines
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.to_lowercase().contains(&needle))
+            .filter(|(_, l)| crate::app::name_contains(l, &needle))
             .map(|(i, _)| i)
             .collect()
     }
@@ -451,6 +449,32 @@ impl App {
             self.selected = len.saturating_sub(1);
         }
     }
+}
+
+/// `needle` (déjà minuscule, en chars) apparaît dans `name`, insensible à la casse, sans allouer
+/// par entité.
+/// `shortcut: minuscules Unicode sur un seul caractère (É → é) ; les extensions sur plusieurs
+/// caractères (İ) ne correspondent pas, à passer en `to_lowercase` complet si des noms dans cette
+/// écriture apparaissent`.
+pub(crate) fn name_contains(name: &str, needle: &[char]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+    'start: for (i, c) in name.char_indices() {
+        if lower(c) != needle[0] {
+            continue;
+        }
+        let mut chars = name[i + c.len_utf8()..].chars();
+        for &n in &needle[1..] {
+            match chars.next() {
+                Some(hc) if lower(hc) == n => {}
+                _ => continue 'start,
+            }
+        }
+        return true;
+    }
+    false
 }
 
 #[cfg(test)]
@@ -674,6 +698,21 @@ mod tests {
         assert!(app.picker_rows().is_empty());
         assert_eq!(app.selected, 0);
         assert!(app.picker_current().is_none());
+    }
+
+    #[test]
+    fn le_filtre_compare_sans_allouer_et_sans_casse() {
+        let n = |s: &str| -> Vec<char> { s.chars().collect() };
+        assert!(name_contains("nginx.service", &n("")));
+        assert!(name_contains(
+            "nginx.service",
+            &n("NGIN".to_lowercase().as_str())
+        ));
+        assert!(name_contains("nginx.service", &n("ginx.s")));
+        assert!(name_contains("Écho", &n("écho")));
+        assert!(!name_contains("nginx", &n("ginx2")));
+        assert!(!name_contains("ab", &n("abc")));
+        assert!(name_contains("aa", &n("a")));
     }
 
     /// La zone de logs suit la carte sélectionnée ; une carte qui part la referme (`logs_open` à

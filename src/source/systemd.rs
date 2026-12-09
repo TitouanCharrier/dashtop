@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::StreamExt;
+use futures_util::StreamExt;
 use serde::Deserialize;
 use zbus::zvariant::{self, ObjectPath, Value};
 use zbus::{Connection, Error};
@@ -158,7 +158,7 @@ impl Source for SystemdSource {
                     .iter()
                     .map(|row| self.get_all(conn, row.1.clone()))
                     .collect::<Vec<_>>();
-                let details = futures::stream::iter(calls)
+                let details = futures_util::stream::iter(calls)
                     .buffer_unordered(PROPS_PARALLEL)
                     .collect::<Vec<Result<UnitProps, Error>>>()
                     .await;

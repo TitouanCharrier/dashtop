@@ -10,7 +10,7 @@ use bollard::container::{ListContainersOptions, Stats, StatsOptions};
 use bollard::models::{ContainerInspectResponse, ContainerSummary, EventMessage};
 use bollard::system::EventsOptions;
 use bollard::Docker;
-use futures::{StreamExt, TryStreamExt};
+use futures_util::{stream, StreamExt, TryStreamExt};
 
 use crate::cgroup::{self, CgroupStats};
 use crate::source::{exit_of, lock, now_secs, Entity, Kind, Sample, Source, SourceStatus, Status};
@@ -18,6 +18,8 @@ use crate::source::{exit_of, lock, now_secs, Entity, Kind, Sample, Source, Sourc
 pub const DOCKER_SOCKET: &str = "/var/run/docker.sock";
 pub const PODMAN_SOCKET: &str = "/run/podman/podman.sock";
 const REQUEST_TIMEOUT_SECS: u64 = 5;
+/// Parallelisme de la collecte par container, le même que systemd : un bus local encaisse.
+const PARALLEL: usize = 16;
 /// Fenêtre du flux `events` : finie et bornée, jamais un abonnement permanent.
 /// `shortcut: 60 s de fenêtre et 20 événements ; un incident plus ancien n'est visible que si le
 /// container est encore dans `inspect`, à passer en flux `events` suivi s'il faut tout garder`.
@@ -76,6 +78,49 @@ impl DockerSource {
             _ => " · groupe `docker` requis",
         }
     }
+
+    /// Un container → une ligne : `inspect` + cgroup, repli `stats` quand le cgroup manque.
+    /// `stats` n'est retenté qu'aux containers jamais échoués : l'échec est permanent (podman ne
+    /// renvoie pas les champs Docker), le retenter à chaque tick charge le daemon pour rien et
+    /// fait sauter le budget.
+    async fn collect_one(&self, docker: &Docker, summary: &ContainerSummary) -> Option<Entity> {
+        let id = summary.id.as_deref()?;
+        let inspect = match docker.inspect_container(id, None).await {
+            Ok(i) => i,
+            Err(e) => {
+                tracing::warn!(%id, "inspect : {e}");
+                return None;
+            }
+        };
+        let cgroup = cgroup::stats_for(cgroup::container_candidates(&self.cgroup_root, id));
+        let stats = if cgroup.is_none() && !lock(&self.warned).contains(id) {
+            match docker
+                .stats(
+                    id,
+                    Some(StatsOptions {
+                        stream: false,
+                        one_shot: false,
+                    }),
+                )
+                .try_next()
+                .await
+            {
+                Ok(s) => s,
+                Err(e) => {
+                    // Une seule fois par container : podman ne renvoie pas les champs Docker de
+                    // `stats` (`read` absent), l'échec est donc permanent et remplissait le
+                    // journal à chaque tick.
+                    if lock(&self.warned).insert(id.to_string()) {
+                        tracing::warn!(%id, "stats : {e} → réseau et écriture non mesurés");
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Some(entity(summary, &inspect, cgroup, stats.as_ref()))
+    }
 }
 
 impl Source for DockerSource {
@@ -118,46 +163,19 @@ impl Source for DockerSource {
             };
 
             let cgroup_status = cgroup::status(&self.cgroup_root);
-            let mut out = Vec::new();
-            for summary in &list {
-                let Some(id) = &summary.id else { continue };
-                let inspect = match docker.inspect_container(id, None).await {
-                    Ok(i) => i,
-                    Err(e) => {
-                        tracing::warn!(%id, "inspect : {e}");
-                        continue;
-                    }
-                };
-                let cgroup = cgroup::stats_for(cgroup::container_candidates(&self.cgroup_root, id));
-                let stats = if cgroup.is_none() {
-                    match docker
-                        .stats(
-                            id,
-                            Some(StatsOptions {
-                                stream: false,
-                                one_shot: false,
-                            }),
-                        )
-                        .try_next()
-                        .await
-                    {
-                        Ok(Some(s)) => Some(s),
-                        Ok(None) => None,
-                        Err(e) => {
-                            // Une seule fois par container : podman ne renvoie pas les champs
-                            // Docker de `stats` (`read` absent), l'échec est donc permanent et
-                            // remplissait le journal à chaque tick.
-                            if lock(&self.warned).insert(id.clone()) {
-                                tracing::warn!(%id, "stats : {e} → réseau et écriture non mesurés");
-                            }
-                            None
-                        }
-                    }
-                } else {
-                    None
-                };
-                out.push(entity(summary, &inspect, cgroup, stats.as_ref()));
+            // `inspect` + cgroup + repli `stats` par container, en parallèle borné : la boucle
+            // séquentielle débordait le timeout au-delà d'une centaine de containers. Les futures
+            // sont réunies dans un Vec (pas de closure : une closure retournant un `impl Future`
+            // dans un bloc `async` heurte « FnOnce is not general enough »).
+            let mut tasks = Vec::with_capacity(list.len());
+            for s in &list {
+                tasks.push(self.collect_one(&docker, s));
             }
+            let mut out: Vec<Entity> = stream::iter(tasks)
+                .buffer_unordered(PARALLEL)
+                .filter_map(futures_util::future::ready)
+                .collect()
+                .await;
 
             // Les containers morts et supprimés ne sont plus dans `list_containers` : le flux
             // d'événements est ce qui les ramène sur une carte.

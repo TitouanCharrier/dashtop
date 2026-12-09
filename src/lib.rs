@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::execute;
-use futures::StreamExt;
+use futures_util::StreamExt;
 use ratatui::{backend::CrosstermBackend, Terminal};
 use tokio::sync::mpsc;
 
@@ -74,7 +74,7 @@ pub async fn run(
     let mut fetching: Option<(String, tokio::task::JoinHandle<()>)> = None;
     // Lectures d'arrière-plan des autres cartes épinglées, et ce qui a déjà été lu.
     let mut pool: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-    // EventStream impl futures::Stream (feature `event-stream` de crossterm).
+    // EventStream impl futures_util::Stream (feature `event-stream` de crossterm).
     let mut keys = EventStream::new();
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -87,10 +87,12 @@ pub async fn run(
                 Some(Ok(Event::Key(key))) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                     handle_key(&mut app, key.code, key.modifiers, tick);
                     // `l` et `d` viennent de changer la disposition des cartes : elle est écrite
-                    // pour l'ouverture suivante. Le dessin ne l'attend pas.
+                    // pour l'ouverture suivante. Le dessin ne l'attend pas, et l'écriture bloquante
+                    // (create_dir_all + write + rename) ne bloque pas le thread de l'UI.
                     if app.layout_dirty {
                         app.layout_dirty = false;
-                        layout::save_pins(&app.pinned);
+                        let pins = app.pinned.clone();
+                        tokio::task::spawn_blocking(move || layout::save_pins(&pins));
                     }
                 }
                 // Resize : ratatui recalcule la surface dès le draw suivant (auto_resize).
@@ -150,25 +152,29 @@ pub async fn run(
         // Les autres cartes épinglées se lisent en arrière-plan, une fois chacune : la grille est
         // peuplée dès l'ouverture au lieu d'attendre que chaque carte soit sélectionnée.
         pool.retain(|handle| !handle.is_finished());
-        for idx in app
-            .rows()
-            .into_iter()
-            .filter(|&i| want.as_deref() != Some(app.entities[i].unit.as_str()))
-        {
-            let entity = app.entities[idx].clone();
-            if pool.len() >= MAX_LOG_READS
-                || app.card_logs.contains_key(&entity.unit)
-                || app.card_log_errors.contains_key(&entity.unit)
-            {
-                continue;
+        // Le pool plein arrête la boucle : cloner les cartes restantes pour les ignorer coûte
+        // des allocations à chaque frappe (maintenir une touche relance ce loop des dizaines de fois).
+        if pool.len() < MAX_LOG_READS {
+            for idx in app.rows() {
+                let entity = &app.entities[idx];
+                if want.as_deref() == Some(entity.unit.as_str())
+                    || app.card_logs.contains_key(&entity.unit)
+                    || app.card_log_errors.contains_key(&entity.unit)
+                {
+                    continue;
+                }
+                let entity = entity.clone();
+                let cfg = cfg.clone();
+                let tx = log_tx.clone();
+                let unit = entity.unit.clone();
+                pool.push(tokio::spawn(async move {
+                    let out = logs::fetch(&cfg, &entity).await;
+                    let _ = tx.send((unit, out)).await;
+                }));
+                if pool.len() >= MAX_LOG_READS {
+                    break;
+                }
             }
-            let cfg = cfg.clone();
-            let tx = log_tx.clone();
-            let unit = entity.unit.clone();
-            pool.push(tokio::spawn(async move {
-                let out = logs::fetch(&cfg, &entity).await;
-                let _ = tx.send((unit, out)).await;
-            }));
         }
     }
 
