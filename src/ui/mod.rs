@@ -482,7 +482,7 @@ fn render_card_head(frame: &mut Frame, head: Rect, app: &App, e: &Entity) {
         .map(|l| {
             Line::from(Span::styled(
                 format!(" {}", l.trim_end()),
-                Style::default().fg(status_color(t, e.status)),
+                Style::default().fg(art_color(t)),
             ))
         })
         .collect();
@@ -968,6 +968,20 @@ fn status_color(t: &Theme, status: Status) -> Color {
         Status::Exited => t.bad,
         Status::Failed => t.bad,
         Status::Unknown => t.ink,
+    }
+}
+
+/// L'art du nom : un gris neutre, indépendant du statut (lui reste au cadre, au titre et à la
+/// colonne d'état). Un quart du chemin de la moyenne du fond vers le blanc : légèrement plus
+/// clair que le fond, jamais plus sombre.
+fn art_color(t: &Theme) -> Color {
+    match t.bg {
+        Color::Rgb(r, g, b) => {
+            let gray = ((r as u32 + g as u32 + b as u32) / 3 * 3 + 255) / 4;
+            Color::Rgb(gray as u8, gray as u8, gray as u8)
+        }
+        // Fond du terminal (`Reset`), invisible d'ici : repli sur le gris secondaire du thème.
+        _ => t.muted,
     }
 }
 
@@ -1549,9 +1563,10 @@ mod tests {
         assert!(screen.contains("▄▀▀▀▀ █▀▀▀▄"), "{screen}");
     }
 
-    /// Rouge arrêté et sorti, vert en service, jaune en démarrage : la couleur de l'art et du titre.
+    /// Rouge arrêté et sorti, vert en service, jaune en démarrage : la couleur du cadre, du titre
+    /// et de la colonne d'état. L'art du nom, lui, est un gris stable (test suivant).
     #[test]
-    fn lart_prend_la_couleur_de_letat() {
+    fn le_cadre_et_le_titre_prennent_la_couleur_de_letat() {
         let t = theme::resolve("nord", &theme::Themes::new());
         assert_eq!(status_color(&t, Status::Running), t.good, "running : vert");
         assert_eq!(
@@ -1561,6 +1576,28 @@ mod tests {
         );
         assert_eq!(status_color(&t, Status::Exited), t.bad, "exited : rouge");
         assert_eq!(status_color(&t, Status::Failed), t.bad, "failed : rouge");
+    }
+
+    /// L'art du nom ne suit plus l'état : un gris neutre légèrement plus clair que le fond, ou le
+    /// gris secondaire du thème quand le fond est celui du terminal.
+    #[test]
+    fn lart_est_un_gris_stable_plus_clair_que_le_fond() {
+        let t = theme::resolve("nord", &theme::Themes::new());
+        // nord : fond 2e3440 (moyenne 54) → gris 686868 (104), au-dessus du fond.
+        match art_color(&t) {
+            Color::Rgb(r, g, b) => {
+                assert_eq!(r, g, "gris neutre");
+                assert_eq!(g, b, "gris neutre");
+                assert!(r > 54, "plus clair que la moyenne du fond : {r}");
+            }
+            other => panic!("fond RGB : gris attendu, reçu {other:?}"),
+        }
+        let flat = theme::resolve("flat-remix", &theme::Themes::new());
+        assert_eq!(
+            art_color(&flat),
+            flat.muted,
+            "fond du terminal : gris secondaire du thème"
+        );
     }
 
     /// Styles posés sur les glyphes de cadre : ce que le terminal recevra.
