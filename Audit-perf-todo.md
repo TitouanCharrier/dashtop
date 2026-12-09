@@ -5,8 +5,8 @@ Ordre = ordre de priorité recommandé.
 
 **Statut d'exécution** : 14/16 faits. `cargo test` et `cargo nextest run` : 167 verts ;
 `cargo fmt --check` et `cargo clippy --all-targets --all-features -- -D warnings` passent
-dans le devshell nix. Les 2 restants (#8, #10) et l'effet de bord `cargoHash` nix sont
-expliqués en bas de fichier.
+dans le devshell nix ; `nix build .#dashtop` passe (binaire ELF 6,1 Mo) — le `cargoHash` n'a
+**pas** eu besoin d'être recalculé. Les 2 restants (#8, #10) sont expliqués en bas de fichier.
 
 ## Must fix
 
@@ -92,7 +92,8 @@ expliqués en bas de fichier.
   - `futures` → `futures-util` (seuls `StreamExt`/`TryStreamExt`/`join_all`/`buffer_unordered` sont utilisés).
   - `sysinfo` : `default-features = false, features = ["system", "disk"]` (retire rayon + ~9 crates de l'arbre ; features vérifiées sur le Cargo.toml de v0.33.1).
   - Gain : compile plus rapide, binaire plus petit, moins de code mort.
-  - **Fait** : les deux. `Cargo.lock` régénéré — d'où le `cargoHash` nix à recalculer (voir ci-dessous).
+  - **Fait** : les deux. `Cargo.lock` régénéré ; `nix build .#dashtop` revérifié après coup — il
+    passe, le `cargoHash` de `flake.nix` n'avait pas besoin d'être recalculé.
 
 ## Non résolu proprement
 
@@ -105,10 +106,6 @@ expliqués en bas de fichier.
   l'affecte directement sans passer par `apply()` — laissaient le cache vide → `rows()` vide,
   « aucune carte épinglée » à l'écran. Tenir le cache juste imposerait de l'invalider partout,
   pour un gain de µs par frame. `positions()` restauré.
-
-- **`cargoHash` de `flake.nix:41` périmé** : `Cargo.lock` a changé (#16), `nix build` échouera sur
-  le hash du vendoring jusqu'à recalcul — `nix build .#dashtop`, puis copier le hash « got » de
-  l'erreur de mismatch dans `flake.nix`. Non recalculé ici (exige un build nix complet).
 
 - **Workaround HRTB dans `docker.rs`** : une closure retournant un `impl Future` dans un bloc
   `async` ne compile pas (« implementation of `FnOnce` is not general enough ») ; les futures de
@@ -126,8 +123,10 @@ expliqués en bas de fichier.
 
 - **Vérifié après exécution** : 167 tests verts (`cargo test`, lib + intégration), `cargo fmt
   --check` et `cargo clippy --all-targets --all-features -- -D warnings` passent dans le devshell
-  nix. Pas de profiling réel (`cargo flamegraph`), CI (`.github/`) non lu, `btop/` vendorisé hors build.
+  nix, et `nix build .#dashtop` construit le binaire (6,1 Mo ELF) sans recalcul de `cargoHash`.
+  Pas de profiling réel (`cargo flamegraph`), CI (`.github/`) non lu, `btop/` vendorisé hors build.
 - **Priorités 1-3 = certitudes de code** (bug, gel, source morte). **#9-16 = gains non chiffrés.**
 - **Risque #8** : changement de design, pas un patch — à ne pas entreprendre à la légère.
 - **DevShell** (`flake.nix:64-91`) : cmake/perl/openssl/patchelf semblent résiduels au vu du principe « zéro lib C » — à vérifier avant de les retirer.
-- Tout est **uncommitted** : aucun commit n'a été demandé ni fait.
+- Le bulk du travail est commité (`4e1b069`) ; seules les dernières retouches de ce fichier
+  (verdict `cargoHash`) restent en modification.
