@@ -30,6 +30,7 @@ pub struct DockerSource {
     pub name: &'static str,
     pub socket: PathBuf,
     pub cgroup_root: PathBuf,
+    pub proc_root: PathBuf,
     client: Mutex<Option<Docker>>,
     status: Mutex<SourceStatus>,
     /// Containers déjà journalisés : `stats` échoue sur le même container à chaque tick.
@@ -42,6 +43,7 @@ impl DockerSource {
             name,
             socket,
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
+            proc_root: PathBuf::from("/proc"),
             client: Mutex::new(None),
             status: Mutex::new(SourceStatus::Unavailable("non collecté".into())),
             warned: Mutex::new(HashSet::new()),
@@ -92,7 +94,8 @@ impl DockerSource {
                 return None;
             }
         };
-        let cgroup = cgroup::stats_for(cgroup::container_candidates(&self.cgroup_root, id));
+        let pid = inspect.state.as_ref().and_then(|state| state.pid);
+        let cgroup = cgroup::container_stats(&self.proc_root, &self.cgroup_root, id, pid);
         let stats = if cgroup.is_none() && !lock(&self.warned).contains(id) {
             match docker
                 .stats(
@@ -119,7 +122,7 @@ impl DockerSource {
         } else {
             None
         };
-        Some(entity(summary, &inspect, cgroup, stats.as_ref()))
+        Some(entity(summary, &inspect, cgroup, stats.as_ref(), self.name))
     }
 }
 
@@ -332,6 +335,7 @@ pub fn entity(
     inspect: &ContainerInspectResponse,
     cgroup: Option<CgroupStats>,
     api: Option<&Stats>,
+    source: &'static str,
 ) -> Entity {
     let id = summary.id.clone().unwrap_or_default();
     let name = summary
@@ -370,7 +374,7 @@ pub fn entity(
             .map(|s| s.pids)
             .or_else(|| api.and_then(|s| s.pids_stats.current).map(|p| p as u32))
             .unwrap_or(0),
-        net_bytes: net_bytes(api).or_else(|| cgroup.map(|_| 0)),
+        net_bytes: net_bytes(api),
         write_bytes: cgroup
             .and_then(|s| s.write_bytes)
             .or_else(|| write_bytes(api)),
@@ -384,7 +388,7 @@ pub fn entity(
             keys.sort();
             keys
         },
-        source: "docker",
+        source,
     }
 }
 
@@ -407,7 +411,7 @@ mod tests {
         let inspect: ContainerInspectResponse = fixture("inspect.json");
         assert_eq!(list.len(), 2);
 
-        let e = entity(&list[0], &inspect, None, None);
+        let e = entity(&list[0], &inspect, None, None, "docker");
         assert_eq!(e.kind, Kind::Container);
         assert_eq!(e.name, "grafana");
         assert_eq!(e.unit, "9f1c2b3a4d5e");
@@ -424,7 +428,7 @@ mod tests {
         assert_eq!(e.cpu_usage_usec, 0);
 
         let exited: ContainerInspectResponse = fixture("inspect-exited.json");
-        let e = entity(&list[1], &exited, None, None);
+        let e = entity(&list[1], &exited, None, None, "docker");
         assert_eq!(e.name, "worker");
         assert_eq!(e.status, Status::Exited);
         assert_eq!(e.exit.as_ref().unwrap().code, Some(137));
@@ -450,6 +454,7 @@ mod tests {
                 write_bytes: None,
             }),
             None,
+            "podman",
         );
         assert_eq!(
             e.cpu_usage_usec, 9_876_543,
@@ -457,6 +462,8 @@ mod tests {
         );
         assert_eq!(e.mem_bytes, 123_456_789);
         assert_eq!(e.pids, 7);
+        assert_eq!(e.source, "podman");
+        assert_eq!(e.net_bytes, None, "le cgroup ne mesure pas le réseau");
     }
 
     #[test]
@@ -466,7 +473,7 @@ mod tests {
         assert_eq!(cpu_percent(&stats), 200.0);
         let list: Vec<ContainerSummary> = fixture("containers.json");
         let inspect: ContainerInspectResponse = fixture("inspect.json");
-        let e = entity(&list[0], &inspect, None, Some(&stats));
+        let e = entity(&list[0], &inspect, None, Some(&stats), "docker");
         assert_eq!(e.cpu_pct, 200.0);
         assert_eq!(
             e.mem_bytes, 214_748_364,

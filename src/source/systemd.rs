@@ -62,6 +62,9 @@ pub struct UnitProps {
     /// `rename_all = "PascalCase"` donnerait `MainPid`, le nom D-Bus est `MainPID`.
     #[serde(default, rename = "MainPID")]
     pub main_pid: u32,
+    /// Chemin dans la hiérarchie cgroup, fourni par systemd plutôt que deviné.
+    #[serde(default)]
+    pub control_group: String,
     /// microsecondes depuis l'epoch, 0 = jamais activé.
     #[serde(default)]
     pub active_enter_timestamp: u64,
@@ -69,7 +72,6 @@ pub struct UnitProps {
 
 pub struct SystemdSource {
     pub cgroup_root: PathBuf,
-    pub proc_root: PathBuf,
     conn: Mutex<Option<Connection>>,
     status: Mutex<SourceStatus>,
 }
@@ -78,7 +80,6 @@ impl Default for SystemdSource {
     fn default() -> Self {
         Self {
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
-            proc_root: PathBuf::from("/proc"),
             conn: Mutex::new(None),
             status: Mutex::new(SourceStatus::Unavailable("non collecté".into())),
         }
@@ -181,7 +182,7 @@ impl Source for SystemdSource {
             match tokio::time::timeout(SAMPLE_TIMEOUT, collect).await {
                 Ok(Ok((units, refused))) => {
                     self.set_status(self.ready_status(refused));
-                    entities(units, &self.cgroup_root, &self.proc_root)
+                    entities(units, &self.cgroup_root)
                 }
                 Ok(Err(e)) => {
                     self.set_status(SourceStatus::Unavailable(format!("unités systemd : {e}")));
@@ -265,6 +266,7 @@ pub fn props_of(p: &HashMap<String, Value<'_>>) -> UnitProps {
         result: str_of(p, "Result"),
         description: str_of(p, "Description"),
         main_pid: num_of(p, "MainPID"),
+        control_group: str_of(p, "ControlGroup"),
         n_restarts: num_of(p, "NRestarts"),
         exec_main_status: num_of(p, "ExecMainStatus"),
         active_enter_timestamp: num_of(p, "ActiveEnterTimestamp"),
@@ -290,7 +292,8 @@ fn uptime(active_enter_timestamp: u64) -> Option<Duration> {
     Some(now.saturating_sub(Duration::from_micros(active_enter_timestamp)))
 }
 
-/// Unité systemd -> ligne du dashboard. `stats` = cgroup v2, sinon repli `/proc` (PID principal).
+/// Unité systemd -> ligne du dashboard. `stats` vient du cgroup fourni par `ControlGroup` ;
+/// sans ce chemin, aucune statistique devinée ou limitée au PID principal n'est inventée.
 pub fn entity(unit: &str, p: &UnitProps, stats: Option<CgroupStats>) -> Entity {
     let status = status_of(&p.active_state);
     let exit = exit_of(
@@ -325,11 +328,15 @@ pub fn entity(unit: &str, p: &UnitProps, stats: Option<CgroupStats>) -> Entity {
     }
 }
 
-fn entities(units: Vec<(String, UnitProps)>, cgroup_root: &Path, proc_root: &Path) -> Vec<Entity> {
+fn entities(units: Vec<(String, UnitProps)>, cgroup_root: &Path) -> Vec<Entity> {
     let mut out = Vec::new();
     for (name, p) in units {
-        let stats = cgroup::stats_for(cgroup::systemd_candidates(cgroup_root, &name))
-            .or_else(|| cgroup::proc_stats(proc_root, p.main_pid));
+        let stats = if p.control_group.is_empty() {
+            None
+        } else {
+            cgroup::control_group_path(cgroup_root, &p.control_group)
+                .and_then(|path| cgroup::stats_for(vec![path]))
+        };
         out.push(entity(&name, &p, stats));
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -391,6 +398,31 @@ mod tests {
         assert_eq!(e.exit.as_ref().unwrap().code, Some(0));
         assert!(!e.exit.as_ref().unwrap().oom_killed);
         assert!(e.labels.is_empty());
+    }
+
+    #[test]
+    fn control_group_est_le_chemin_lu_sans_repli_devine() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("cgroup");
+        let props = UnitProps {
+            control_group: "/system.slice/nginx.service".into(),
+            ..Default::default()
+        };
+        let out = entities(vec![("nginx.service".into(), props)], &root);
+        assert_eq!(out[0].cpu_usage_usec, 4_812_300);
+
+        let props = UnitProps {
+            control_group: "../outside".into(),
+            ..Default::default()
+        };
+        let out = entities(vec![("nginx.service".into(), props)], &root);
+        assert_eq!(out[0].cpu_usage_usec, 0, "un traversal n'est pas suivi");
+
+        let props = UnitProps::default();
+        let out = entities(vec![("nginx.service".into(), props)], &root);
+        assert_eq!(out[0].cpu_usage_usec, 0, "aucun repli deviné ou PID");
     }
 
     #[test]

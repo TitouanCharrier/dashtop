@@ -26,7 +26,7 @@ pub fn status(root: &Path) -> SourceStatus {
     if detect_v2(root) {
         SourceStatus::Ready
     } else {
-        SourceStatus::Degraded("cgroup v1 : stats du PID principal seulement".into())
+        SourceStatus::Degraded("cgroup v1 : statistiques non lues".into())
     }
 }
 
@@ -60,6 +60,43 @@ pub fn container_candidates(root: &Path, id: &str) -> Vec<PathBuf> {
         .into_iter()
         .flat_map(|b| [b.join("container"), b])
         .collect()
+}
+
+/// Chemin fourni par systemd ou `/proc/<pid>/cgroup`, relatif à `root`.
+/// Un chemin absolu est interprété sous `root`, jamais comme un chemin hôte absolu.
+pub fn control_group_path(root: &Path, path: &str) -> Option<PathBuf> {
+    let relative = path.trim_start_matches('/');
+    if relative.is_empty() || relative.split('/').any(|part| part == "..") {
+        return None;
+    }
+    Some(root.join(relative))
+}
+
+/// Stats d'un container : le cgroup du PID est prioritaire. Si `/proc/<pid>/cgroup`
+/// est lisible mais ne fournit pas de chemin v2 valide, aucun candidat deviné n'est utilisé.
+pub fn container_stats(
+    proc_root: &Path,
+    cgroup_root: &Path,
+    id: &str,
+    pid: Option<i64>,
+) -> Option<CgroupStats> {
+    if let Some(pid) = pid
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 0)
+    {
+        if let Ok(text) = std::fs::read_to_string(
+            proc_root.join(pid.to_string()).join("cgroup"),
+        ) {
+            let Some(path) = text.lines().find_map(|line| line.strip_prefix("0::")) else {
+                return None;
+            };
+            let Some(dir) = control_group_path(cgroup_root, path) else {
+                return None;
+            };
+            return stats_for(vec![dir]);
+        }
+    }
+    stats_for(container_candidates(cgroup_root, id))
 }
 
 /// Les emplacements du slice de l'utilisateur, du plus récent (podman ≥ 4) au plus ancien.
@@ -266,6 +303,23 @@ mod tests {
             )),
             "Podman rootful, podman ≥ 4"
         );
+    }
+
+    #[test]
+    fn control_group_absolu_est_rebase_et_traversal_refuse() {
+        let root = fixture();
+        assert_eq!(
+            control_group_path(&root, "/system.slice/nginx.service"),
+            Some(root.join("system.slice/nginx.service"))
+        );
+        assert_eq!(control_group_path(&root, "../outside"), None);
+    }
+
+    #[test]
+    fn container_pid_fournit_le_chemin_exact() {
+        let s = container_stats(&proc_fixture(), &fixture(), "abc123", Some(42)).unwrap();
+        assert_eq!(s.mem_bytes, 36_700_160);
+        assert_eq!(s.cpu_usage_usec, 4_812_300);
     }
 
     #[test]

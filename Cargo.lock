@@ -519,6 +519,7 @@ dependencies = [
  "crossterm",
  "futures-util",
  "insta",
+ "libc",
  "ratatui",
  "serde",
  "serde_json",

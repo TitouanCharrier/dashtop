@@ -17,8 +17,8 @@ struct Layout {
     pins: Vec<String>,
 }
 
-pub fn layout_path() -> PathBuf {
-    crate::log_dir().join("layout.toml")
+pub fn layout_path() -> Option<PathBuf> {
+    crate::log_dir().map(|dir| dir.join("layout.toml"))
 }
 
 /// Le fichier d'état n'a pas pu être lu au démarrage : la grille vide qui en résulte n'est pas
@@ -41,19 +41,29 @@ pub fn save_pins(pins: &[String]) {
             return;
         }
     };
+    let Some(path) = layout_path() else {
+        tracing::warn!("layout.toml : chemin d'état vide ou relatif, aucun écrit");
+        return;
+    };
     // Le répertoire d'état peut avoir été vidé depuis le démarrage : l'écrire passe avant.
-    let _ = std::fs::create_dir_all(crate::log_dir());
-    let path = layout_path();
+    let _ = std::fs::create_dir_all(path.parent().unwrap());
     // Écriture atomique : une écriture coupée laisse un fichier tronqué, qui se relit en erreur.
     let tmp = path.with_extension("toml.tmp");
-    if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
+    if let Err(e) = crate::write_no_follow(&tmp, text.as_bytes())
+        .and_then(|()| std::fs::rename(&tmp, &path))
+    {
         tracing::warn!("layout.toml : {e}");
     }
 }
 
 /// Les noms épinglés à l'ouverture.
 pub fn load_pins() -> Vec<String> {
-    match read_pins(&layout_path()) {
+    let Some(path) = layout_path() else {
+        tracing::warn!("layout.toml : chemin d'état vide ou relatif, grille vide");
+        LOST.store(true, Ordering::Relaxed);
+        return Vec::new();
+    };
+    match read_pins(&path) {
         Some(pins) => pins,
         None => {
             LOST.store(true, Ordering::Relaxed);
@@ -73,15 +83,9 @@ fn read_pins(path: &Path) -> Option<Vec<String>> {
         }
     };
     match toml::from_str::<Layout>(&text) {
-        // Les épinglages écrits quand le nom portait son extension retrouvent leur carte.
-        // shortcut: un container nommé « x.service » perd son épinglage, cas nommé à la main ;
-        // retirer la ligne si les épinglages sont stockés sur l'unité.
-        Ok(l) => Some(
-            l.pins
-                .iter()
-                .map(|p| crate::source::strip_service(p).to_string())
-                .collect(),
-        ),
+        // Les entrées sont relues telles quelles : App accepte les noms anciens et les clés
+        // stables `source:unité`, sans tronquer un container nommé « x.service ».
+        Ok(l) => Some(l.pins),
         Err(e) => {
             // Un layout.toml de travers = grille vide, et le journal dit lequel.
             tracing::warn!("{} : {e}", path.display());
@@ -117,12 +121,15 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
-    /// Le nom des services a perdu son extension : les épinglages écrits avant gardent leur carte.
+    /// Les layouts anciens gardent leur orthographe : la résolution se fait dans `App`.
     #[test]
     fn un_epingle_avec_son_extension_retrouve_sa_carte() {
         let path = temp("migration");
         std::fs::write(&path, "pins = [\"nginx.service\", \"grafana\"]\n").unwrap();
-        assert_eq!(read_pins(&path).expect("layout lu"), ["nginx", "grafana"]);
+        assert_eq!(
+            read_pins(&path).expect("layout lu"),
+            ["nginx.service", "grafana"]
+        );
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

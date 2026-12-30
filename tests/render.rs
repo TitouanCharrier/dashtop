@@ -389,7 +389,7 @@ async fn les_vraies_sources_traversent_le_collecteur() {
 fn une_panique_journale_et_rend_le_terminal() {
     let log = std::env::temp_dir().join("dashtop-panic-hook-test.log");
     let _ = std::fs::remove_file(&log);
-    dashtop::install_panic_hook(log.clone());
+    dashtop::install_panic_hook(log.clone(), true);
 
     assert!(
         catch_unwind(AssertUnwindSafe(|| panic!("boom de test"))).is_err(),
@@ -479,7 +479,11 @@ fn mille_entites_rendent_sous_5_pct_dun_coeur() {
     assert_eq!(app.series.len(), 1000, "chaque entité a sa série");
 
     // Aucune borne sur les épinglages : 1000 cartes épinglées, la recherche est ouverte.
-    app.pinned = app.entities.iter().map(|e| e.name.clone()).collect();
+    app.pinned = app
+        .entities
+        .iter()
+        .map(dashtop::app::pin_key)
+        .collect();
     app.open_picker();
     let start = Instant::now();
     for _ in 0..20 {
@@ -589,7 +593,7 @@ fn la_recherche_epingle_puis_la_carte_affiche_les_logs() {
     }
     assert_eq!(app.filter, "graf");
     k!(KeyCode::Enter);
-    assert_eq!(app.pinned, ["grafana"], "Entrée épingle la ligne courante");
+    assert_eq!(app.pinned, ["docker:9f1c"], "Entrée épingle la ligne courante");
     assert!(
         app.picker,
         "la zone reste ouverte pour épingler d'autres lignes"

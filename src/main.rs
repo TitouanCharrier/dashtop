@@ -49,9 +49,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let cfg = dashtop::config::load(&cli);
 
-    std::fs::create_dir_all(dashtop::log_dir())?;
-    init_tracing(&dashtop::log_path())?;
-    dashtop::install_panic_hook(dashtop::log_path());
+    let log_dir = dashtop::log_dir()
+        .ok_or("chemin d'état vide ou relatif : refus d'écriture dans le répertoire courant")?;
+    std::fs::create_dir_all(&log_dir)?;
+    let log_path = log_dir.join("dashtop.log");
+    init_tracing(&log_path)?;
+    dashtop::install_panic_hook(log_path, !args.json);
 
     if args.json {
         return export_json(&cfg).await;
@@ -113,17 +116,34 @@ async fn export_json(cfg: &dashtop::Config) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// Journal partagé entre les threads de tracing.
+const MAX_LOG_BYTES: u64 = 8 * 1024 * 1024;
+
+struct LogState {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+/// Journal partagé entre les threads de tracing. La rotation est vérifiée à chaque écriture,
+/// pas seulement au démarrage.
 #[derive(Clone)]
-struct LogWriter(Arc<Mutex<std::fs::File>>);
+struct LogWriter(Arc<Mutex<LogState>>);
 
 impl Write for LogWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).write(buf)
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.file.metadata()?.len() > MAX_LOG_BYTES {
+            trim_log(&state.path);
+            state.file.seek(io::SeekFrom::End(0))?;
+        }
+        state.file.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).flush()
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .file
+            .flush()
     }
 }
 
@@ -135,46 +155,46 @@ impl<'a> MakeWriter<'a> for LogWriter {
     }
 }
 
-/// Journal borné : une source dégradée journalise un avertissement par tick, sans rotation le
-/// fichier grossit sans fin. Au démarrage, on ne garde que la fin (8 derniers Mo) : les dernières
-/// lignes sont les utiles au diagnostic. La première ligne, coupée en deux, est jetée.
+/// Journal borné : les avertissements de timeout peuvent arriver à chaque tick. Au-delà de 8 MiB,
+/// on ne garde que la fin ; la première ligne coupée en deux est jetée.
 fn trim_log(path: &Path) {
-    const MAX: u64 = 8 * 1024 * 1024;
-    let Ok(mut file) = std::fs::OpenOptions::new().read(true).open(path) else {
+    let Ok(mut file) = dashtop::open_read_no_follow(path) else {
         return;
     };
     let Ok(len) = file.metadata().map(|m| m.len()) else {
         return;
     };
-    if len <= MAX {
+    if len <= MAX_LOG_BYTES {
         return;
     }
-    let tail = file.seek(io::SeekFrom::End(-(MAX as i64))).and_then(|_| {
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
-        Ok(buf)
-    });
+    let tail = file
+        .seek(io::SeekFrom::End(-(MAX_LOG_BYTES as i64)))
+        .and_then(|_| {
+            let mut buf = Vec::new();
+            file.read_to_end(&mut buf)?;
+            Ok(buf)
+        });
     let Ok(mut tail) = tail else {
         return;
     };
     if let Some(pos) = tail.iter().position(|&b| b == b'\n') {
         tail.drain(..=pos);
     }
-    let _ = std::fs::write(path, &tail);
+    let _ = dashtop::write_no_follow(path, &tail);
 }
 
 fn init_tracing(path: &Path) -> io::Result<()> {
     trim_log(path);
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
+    let file = dashtop::open_append_no_follow(path)?;
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,dashtop=info"));
     // Un second try_init (re-init, tests) n'est pas une raison de refuser de démarrer.
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(LogWriter(Arc::new(Mutex::new(file))))
+        .with_writer(LogWriter(Arc::new(Mutex::new(LogState {
+            file,
+            path: path.to_path_buf(),
+        }))))
         .with_ansi(false)
         .try_init()
         .ok();

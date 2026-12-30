@@ -2,7 +2,9 @@
 //! Les tests d'intégration (`tests/`) passent par ici, ce qui vérifie le critère
 //! « démarre et rend sans Docker et sans systemd » sur le vrai code.
 
+use std::collections::HashSet;
 use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -72,8 +74,10 @@ pub async fn run(
     // Lecture des logs : une tâche par ouverture de panneau. Le rendu n'attend jamais une lecture.
     let (log_tx, mut log_rx) = mpsc::channel::<(String, Result<Vec<String>, String>)>(8);
     let mut fetching: Option<(String, tokio::task::JoinHandle<()>)> = None;
+    // Une clé reste en vol jusqu'à la réception de son résultat, même si son handle est fini.
+    let mut reading = HashSet::new();
     // Lectures d'arrière-plan des autres cartes épinglées, et ce qui a déjà été lu.
-    let mut pool: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    let mut pool: Vec<(String, tokio::task::JoinHandle<()>)> = Vec::new();
     // EventStream impl futures_util::Stream (feature `event-stream` de crossterm).
     let mut keys = EventStream::new();
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -86,14 +90,6 @@ pub async fn run(
             event = keys.next() => match event {
                 Some(Ok(Event::Key(key))) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
                     handle_key(&mut app, key.code, key.modifiers, tick);
-                    // `l` et `d` viennent de changer la disposition des cartes : elle est écrite
-                    // pour l'ouverture suivante. Le dessin ne l'attend pas, et l'écriture bloquante
-                    // (create_dir_all + write + rename) ne bloque pas le thread de l'UI.
-                    if app.layout_dirty {
-                        app.layout_dirty = false;
-                        let pins = app.pinned.clone();
-                        tokio::task::spawn_blocking(move || layout::save_pins(&pins));
-                    }
                 }
                 // Resize : ratatui recalcule la surface dès le draw suivant (auto_resize).
                 Some(Ok(_)) => {}
@@ -109,6 +105,7 @@ pub async fn run(
             },
             read = log_rx.recv() => {
                 if let Some((unit, out)) = read {
+                    reading.remove(&unit);
                     app.set_logs(&unit, out);
                 }
             },
@@ -125,6 +122,13 @@ pub async fn run(
             _ = sigterm.recv() => app.running = false,
         }
 
+        // Une migration de layout ancien peut aussi demander une écriture après un snapshot.
+        if app.layout_dirty {
+            app.layout_dirty = false;
+            let pins = app.pinned.clone();
+            tokio::task::spawn_blocking(move || layout::save_pins(&pins));
+        }
+
         if !app.running {
             break;
         }
@@ -133,12 +137,14 @@ pub async fn run(
         // (`kill_on_drop` dans `logs::run`, Architecture.md « jamais lu par frame »).
         let want = app.logs_open.clone();
         if fetching.as_ref().map(|(u, _)| u.as_str()) != want.as_deref() {
-            if let Some((_, handle)) = fetching.take() {
+            if let Some((unit, handle)) = fetching.take() {
+                reading.remove(&unit);
                 handle.abort();
             }
             if let (Some(open), Some(entity)) = (want.clone(), app.current().cloned()) {
                 let cfg = cfg.clone();
                 let tx = log_tx.clone();
+                reading.insert(open.clone());
                 fetching = Some((
                     open.clone(),
                     tokio::spawn(async move {
@@ -151,13 +157,15 @@ pub async fn run(
 
         // Les autres cartes épinglées se lisent en arrière-plan, une fois chacune : la grille est
         // peuplée dès l'ouverture au lieu d'attendre que chaque carte soit sélectionnée.
-        pool.retain(|handle| !handle.is_finished());
+        // Un handle fini attend son résultat : sa clé reste dans `reading` jusqu'à ce message.
+        pool.retain(|(unit, handle)| !(handle.is_finished() && !reading.contains(unit)));
         // Le pool plein arrête la boucle : cloner les cartes restantes pour les ignorer coûte
         // des allocations à chaque frappe (maintenir une touche relance ce loop des dizaines de fois).
         if pool.len() < MAX_LOG_READS {
             for idx in app.rows() {
                 let entity = &app.entities[idx];
                 if want.as_deref() == Some(entity.unit.as_str())
+                    || reading.contains(&entity.unit)
                     || app.card_logs.contains_key(&entity.unit)
                     || app.card_log_errors.contains_key(&entity.unit)
                 {
@@ -167,10 +175,14 @@ pub async fn run(
                 let cfg = cfg.clone();
                 let tx = log_tx.clone();
                 let unit = entity.unit.clone();
-                pool.push(tokio::spawn(async move {
-                    let out = logs::fetch(&cfg, &entity).await;
-                    let _ = tx.send((unit, out)).await;
-                }));
+                reading.insert(unit.clone());
+                pool.push((
+                    unit.clone(),
+                    tokio::spawn(async move {
+                        let out = logs::fetch(&cfg, &entity).await;
+                        let _ = tx.send((unit, out)).await;
+                    }),
+                ));
                 if pool.len() >= MAX_LOG_READS {
                     break;
                 }
@@ -286,11 +298,13 @@ pub fn restore_terminal() -> io::Result<()> {
     execute!(io::stdout(), crossterm::terminal::LeaveAlternateScreen)
 }
 
-/// Hook de panic : journal, puis terminal rendu exploitable, puis message sur stderr.
-pub fn install_panic_hook(log: PathBuf) {
+/// Hook de panic : journal, puis terminal rendu exploitable en mode TUI, puis message sur stderr.
+/// En mode `--json`, aucune séquence terminal ne doit être écrite sur stdout.
+pub fn install_panic_hook(log: PathBuf, terminal: bool) {
     std::panic::set_hook(Box::new(move |info| {
-        // Le terminal d'abord : un shell cassé rend le rapport de bug inutilisable.
-        let _ = restore_terminal();
+        if terminal {
+            let _ = restore_terminal();
+        }
         let payload = info
             .payload()
             .downcast_ref::<&str>()
@@ -310,36 +324,98 @@ pub fn install_panic_hook(log: PathBuf) {
 }
 
 /// `$XDG_STATE_HOME/dashtop`, défaut `$HOME/.local/state/dashtop`.
-pub fn log_dir() -> PathBuf {
+/// `None` refuse une base vide ou relative : ne jamais écrire dans le répertoire courant.
+pub fn log_dir() -> Option<PathBuf> {
     let base = match std::env::var_os("XDG_STATE_HOME") {
+        Some(v) if v.is_empty() => return None,
         Some(v) => PathBuf::from(v),
-        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-            .join(".local")
-            .join("state"),
+        None => {
+            let home = std::env::var_os("HOME")?;
+            if home.is_empty() {
+                return None;
+            }
+            PathBuf::from(home).join(".local").join("state")
+        }
     };
-    base.join("dashtop")
+    if !base.is_absolute() {
+        return None;
+    }
+    Some(base.join("dashtop"))
 }
 
-pub fn log_path() -> PathBuf {
-    log_dir().join("dashtop.log")
+pub fn log_path() -> Option<PathBuf> {
+    log_dir().map(|dir| dir.join("dashtop.log"))
+}
+
+fn no_follow_options() -> std::fs::OpenOptions {
+    let mut options = std::fs::OpenOptions::new();
+    options.custom_flags(libc::O_NOFOLLOW);
+    options
+}
+
+/// Écriture qui refuse un lien symbolique final, y compris entre la vérification et l'ouverture.
+pub fn write_no_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = no_follow_options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    file.write_all(bytes)
+}
+
+pub fn open_append_no_follow(path: &Path) -> io::Result<std::fs::File> {
+    no_follow_options().create(true).append(true).open(path)
+}
+
+pub fn open_read_no_follow(path: &Path) -> io::Result<std::fs::File> {
+    no_follow_options().read(true).open(path)
 }
 
 pub fn append_log(path: &Path, line: &str) -> io::Result<()> {
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
+    let mut file = open_append_no_follow(path)?;
     file.write_all(line.as_bytes())
 }
 
-/// Écarte les intervalles absurdement courts qui satureraient le canal de l'UI.
+/// Borne l'intervalle à [0,05 s ; 24 h] et remplace les valeurs non finies par la valeur par
+/// défaut, pour ne jamais paniquer dans `Duration::from_secs_f64`.
 pub fn clamp_interval(secs: f64) -> Duration {
-    Duration::from_secs_f64(secs.max(0.05))
+    let secs = if secs.is_finite() {
+        secs.clamp(0.05, 86_400.0)
+    } else {
+        1.0
+    };
+    Duration::from_secs_f64(secs)
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::clamp_interval;
     use std::time::Duration;
+
+    #[test]
+    fn ecriture_refuse_un_lien_symbolique() {
+        let root = std::env::temp_dir().join(format!("dashtop-nofollow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("target");
+        let link = root.join("link");
+        std::fs::write(&target, b"original").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(crate::write_no_follow(&link, b"changed").is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        let plain = root.join("plain");
+        crate::write_no_follow(&plain, b"ok").unwrap();
+        assert_eq!(std::fs::read(&plain).unwrap(), b"ok");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn intervalle_toujours_fini_et_borne() {
+        assert_eq!(clamp_interval(f64::NAN), Duration::from_secs(1));
+        assert_eq!(clamp_interval(f64::INFINITY), Duration::from_secs(1));
+        assert_eq!(clamp_interval(-1.0), Duration::from_millis(50));
+        assert_eq!(clamp_interval(1e30), Duration::from_secs(86_400));
+    }
 
     /// Le loop de `run` repoll `&mut probe` à chaque tour : sans la garde, tokio panique dès que
     /// le résultat de la sonde est lu (« JoinHandle polled after completion »).

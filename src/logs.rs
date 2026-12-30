@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use bollard::container::LogsOptions;
 use bollard::Docker;
-use futures_util::{StreamExt, TryStreamExt};
+use futures_util::StreamExt;
 use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -20,6 +21,7 @@ use crate::source::{Entity, Kind, SourceStatus};
 
 /// Lignes rendues par ouverture de panneau : au-delà, ce n'est plus un panneau mais un pager.
 const MAX_LINES: usize = 200;
+const MAX_BYTES: usize = 1024 * 1024;
 const JOURNAL_TIMEOUT: Duration = Duration::from_secs(3);
 const LOGS_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -56,17 +58,37 @@ pub async fn container(socket: &Path, id: &str) -> Result<Vec<String>, String> {
         tail: MAX_LINES.to_string(),
         ..Default::default()
     };
-    let stream = docker.logs(id, Some(options));
-    let lines = timeout(LOGS_TIMEOUT, stream.take(MAX_LINES).try_collect::<Vec<_>>())
-        .await
-        .map_err(|_| format!("logs de {id} : plus de {} s", LOGS_TIMEOUT.as_secs()))?
-        .map_err(|e| format!("logs de {id} : {e}"))?;
-    Ok(lines
-        .iter()
-        .map(|l| l.to_string())
-        .flat_map(|chunk| chunk.lines().map(str::to_string).collect::<Vec<_>>())
-        .take(MAX_LINES)
-        .collect())
+    let mut stream = docker.logs(id, Some(options));
+    let collected = timeout(LOGS_TIMEOUT, async {
+        let mut lines = Vec::new();
+        let mut bytes = 0usize;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| format!("logs de {id} : {e}"))?;
+            let text = chunk.to_string();
+            if text.len() > MAX_BYTES {
+                return Err::<Vec<String>, String>(format!("logs de {id} : sortie trop volumineuse"));
+            }
+            for line in text.lines() {
+                if lines.len() >= MAX_LINES {
+                    return Ok::<Vec<String>, String>(lines);
+                }
+                if bytes + line.len() + 1 > MAX_BYTES {
+                    return Err::<Vec<String>, String>(
+                        format!("logs de {id} : sortie trop volumineuse"),
+                    );
+                }
+                bytes += line.len() + 1;
+                lines.push(line.to_string());
+            }
+        }
+        Ok::<Vec<String>, String>(lines)
+    })
+    .await;
+    match collected {
+        Ok(Ok(lines)) => Ok(lines),
+        Ok(Err(e)) => Err(e),
+        Err(_) => Err(format!("logs de {id} : plus de {} s", LOGS_TIMEOUT.as_secs())),
+    }
 }
 
 /// Où prendre les logs de cette entité, selon sa source. Un panneau qui n'a rien à lire le dit.
@@ -91,29 +113,81 @@ pub async fn fetch(cfg: &Config, entity: &Entity) -> Result<Vec<String>, String>
     }
 }
 
+async fn read_bounded<R>(reader: &mut R) -> Result<Vec<u8>, String>
+where
+    R: AsyncRead + Unpin,
+{
+    let mut bytes = Vec::new();
+    let mut limited = reader.take((MAX_BYTES + 1) as u64);
+    limited
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|e| format!("lecture illisible : {e}"))?;
+    if bytes.len() > MAX_BYTES {
+        Err("sortie trop volumineuse".into())
+    } else {
+        Ok(bytes)
+    }
+}
+
 /// `journalctl` en subprocess : timeout, sortie bornée, fils tué si le futur est abandonné.
 async fn run(args: &[&str]) -> Result<Vec<Value>, String> {
-    let child = Command::new("journalctl")
-        .arg("--no-pager")
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn();
-    let child = match child {
-        Ok(c) => c,
-        Err(e) => return Err(format!("absent sur cet hôte ({e})")),
+    // Chemins absolus : ne jamais résoudre un exécutable via un `PATH` contrôlé.
+    const PROGRAMS: [&str; 3] = [
+        "/usr/bin/journalctl",
+        "/bin/journalctl",
+        "/run/current-system/sw/bin/journalctl",
+    ];
+    let mut child = None;
+    for program in PROGRAMS {
+        match Command::new(program)
+            .arg("--no-pager")
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+        {
+            Ok(c) => {
+                child = Some(c);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("journalctl : {e}")),
+        }
+    }
+    let Some(mut child) = child else {
+        return Err("journalctl : absent sur cet hôte".into());
     };
 
-    let out = match timeout(JOURNAL_TIMEOUT, child.wait_with_output()).await {
-        Ok(Ok(out)) => out,
-        Ok(Err(e)) => return Err(format!("illisible : {e}")),
+    let result = timeout(JOURNAL_TIMEOUT, async {
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "stdout absent".to_string())?;
+        let mut stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "stderr absent".to_string())?;
+        let (out, err) = tokio::join!(
+            read_bounded(&mut stdout),
+            read_bounded(&mut stderr)
+        );
+        let out = out?;
+        let err = err?;
+        let status = child.wait().await.map_err(|e| format!("attente illisible : {e}"))?;
+        Ok::<(std::process::ExitStatus, Vec<u8>, Vec<u8>), String>((status, out, err))
+    })
+    .await;
+    let (status, out, err) = match result {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return Err(e),
         Err(_) => return Err("trop long (plus de 3 s)".into()),
     };
 
-    if !out.status.success() {
-        let reason = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(match out.status.code() {
+    if !status.success() {
+        let reason = String::from_utf8_lossy(&err).trim().to_string();
+        return Err(match status.code() {
             // Un code non nul sans message (journalctl refusé par le journal) : nommer le code.
             Some(c) if reason.is_empty() => format!("code {c}"),
             Some(_) => reason,
@@ -122,7 +196,7 @@ async fn run(args: &[&str]) -> Result<Vec<Value>, String> {
     }
 
     let mut rows = Vec::new();
-    for raw in String::from_utf8_lossy(&out.stdout).lines().take(MAX_LINES) {
+    for raw in String::from_utf8_lossy(&out).lines().take(MAX_LINES) {
         match serde_json::from_str::<Value>(raw) {
             Ok(v) => rows.push(v),
             // Une ligne de bruit du journal ne doit pas vider le panneau : elle passe en texte.
@@ -182,6 +256,17 @@ fn text(row: &Value, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn lecture_bornee_refuse_un_depassement() {
+        let (mut tx, mut rx) = tokio::io::duplex(MAX_BYTES + 2);
+        let writer = tokio::spawn(async move {
+            tx.write_all(&vec![b'x'; MAX_BYTES + 1]).await.unwrap();
+        });
+        assert!(read_bounded(&mut rx).await.is_err());
+        writer.await.unwrap();
+    }
 
     #[tokio::test]
     async fn la_sonde_repond_sans_paniquer() {

@@ -57,7 +57,8 @@ pub struct App {
     pub counters: HashMap<String, (u64, u64)>,
     /// Écart entre deux échantillons : la base de temps des octets/s.
     pub since: Option<std::time::Instant>,
-    /// Entités épinglées, dans l'ordre d'épinglage (`/` puis `Entrée`). Seule vue de l'application.
+    /// Entités épinglées, dans l'ordre d'épinglage (`/` puis `Entrée`). Les nouvelles entrées
+    /// sont des clés stables `source:unité`; les layouts anciens sont migrés à la collecte.
     /// L'ordre est sauvegardé dans `layout.toml` : c'est celui que l'ouverture suivante retrouve.
     pub pinned: Vec<String>,
     /// Un épinglage vient de changer la disposition : le loop l'écrit dans `layout.toml`.
@@ -136,6 +137,7 @@ impl App {
         self.host = snap.host;
         // Le tri d'affichage est celui de l'écran (`s`), pas celui du collecteur.
         sort_entities(&mut self.entities, self.sort);
+        self.migrate_pins();
         // Base de temps des octets/s : l'écart entre deux échantillons, borné pour le premier tick.
         let dt = self
             .since
@@ -187,7 +189,6 @@ impl App {
 
     /// Positions des entités par clé, une seule fois par appel : `rows` et `picker_rows` tournent
     /// plusieurs fois par rendu, sur des milliers d'entités et de cartes épinglées.
-    /// Nom égal = première entité, comme `Vec::position` (un service et un container portent le même nom).
     fn positions(&self, key: impl Fn(&Entity) -> &str) -> HashMap<&str, usize> {
         self.entities.iter().enumerate().fold(
             HashMap::with_capacity(self.entities.len()),
@@ -201,11 +202,72 @@ impl App {
     /// Cartes affichées : les entités épinglées, dans l'ordre d'épinglage. Une entité épinglée qui
     /// a disparu de la collecte disparaît de l'écran, son épinglage revient si elle revient.
     pub fn rows(&self) -> Vec<usize> {
-        let pos = self.positions(|e| e.name.as_str());
-        self.pinned
-            .iter()
-            .filter_map(|name| pos.get(name.as_str()).copied())
-            .collect()
+        // Indexer les alias et les clés stables évite un produit cartésien pins × entités.
+        let mut direct: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut stable = HashMap::with_capacity(self.entities.len());
+        for (i, e) in self.entities.iter().enumerate() {
+            direct.entry(e.name.as_str()).or_default().push(i);
+            if e.name.as_str() != e.unit.as_str() {
+                direct.entry(e.unit.as_str()).or_default().push(i);
+            }
+            stable
+                .entry((e.source, e.unit.as_str()))
+                .or_insert(i);
+        }
+        let mut rows = Vec::new();
+        for pin in &self.pinned {
+            if let Some((source, unit)) = pin.split_once(':') {
+                if let Some(i) = stable.get(&(source, unit)) {
+                    rows.push(*i);
+                    continue;
+                }
+            }
+            if let Some(indices) = direct.get(pin.as_str()) {
+                rows.extend(indices.iter().copied());
+            }
+        }
+        rows
+    }
+
+    /// Les layouts anciens ne portent pas la source. Les alias sont convertis dès que les
+    /// entités sont connues ; un nom ambigu épingle toutes ses correspondances, jamais la première
+    /// arbitrairement. Les clés stables déjà présentes sont conservées.
+    fn migrate_pins(&mut self) {
+        let mut direct: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut stable = HashMap::with_capacity(self.entities.len());
+        for (i, e) in self.entities.iter().enumerate() {
+            direct.entry(e.name.as_str()).or_default().push(i);
+            if e.name.as_str() != e.unit.as_str() {
+                direct.entry(e.unit.as_str()).or_default().push(i);
+            }
+            stable
+                .entry((e.source, e.unit.as_str()))
+                .or_insert(i);
+        }
+
+        let pins = std::mem::take(&mut self.pinned);
+        let mut migrated = Vec::with_capacity(pins.len());
+        let mut changed = false;
+        for pin in pins {
+            if let Some((source, unit)) = pin.split_once(':') {
+                if stable.contains_key(&(source, unit)) {
+                    migrated.push(pin);
+                    continue;
+                }
+            }
+            if let Some(indices) = direct.get(pin.as_str()) {
+                changed = true;
+                for &i in indices {
+                    migrated.push(pin_key(&self.entities[i]));
+                }
+            } else {
+                migrated.push(pin);
+            }
+        }
+        self.pinned = migrated;
+        if changed {
+            self.layout_dirty = true;
+        }
     }
 
     pub fn picker_current(&self) -> Option<&Entity> {
@@ -218,17 +280,23 @@ impl App {
     /// `Entrée` dans la zone de recherche : épingle ou désépingle la ligne courante. Aucune borne :
     /// la grille défile par pages, c'est elle qui absorbe le nombre.
     pub fn toggle_pin(&mut self) {
-        let Some(name) = self.picker_current().map(|e| e.name.clone()) else {
+        let Some(entity) = self.picker_current().cloned() else {
             return;
         };
-        match self.pinned.iter().position(|p| *p == name) {
+        match self.pinned.iter().position(|p| pin_matches(p, &entity)) {
             Some(i) => {
                 self.pinned.remove(i);
             }
-            None => self.pinned.push(name),
+            None => self.pinned.push(pin_key(&entity)),
         }
         self.layout_dirty = true;
         self.sync_logs();
+    }
+
+    /// Marqueur du picker : une clé stable ne marque que son entité, pas toutes les entités de
+    /// même nom affiché. Les anciennes entrées par nom restent acceptées.
+    pub fn is_pinned(&self, entity: &Entity) -> bool {
+        self.pinned.iter().any(|p| pin_matches(p, entity))
     }
     /// `d` : accueil vide. La disposition vide est écrite à son tour : l'ouverture suivante repart vide.
     pub fn clear_pins(&mut self) {
@@ -451,24 +519,38 @@ impl App {
     }
 }
 
+/// Clé persistée pour un épinglage : la source distingue deux entités de même nom affiché.
+pub fn pin_key(entity: &Entity) -> String {
+    format!("{}:{}", entity.source, entity.unit)
+}
+
+/// Une entrée ancienne (`nom` ou `unité`) reste lisible ; une entrée nouvelle doit correspondre
+/// exactement à la source et à l'unité.
+fn pin_matches(pin: &str, entity: &Entity) -> bool {
+    if pin
+        .split_once(':')
+        .is_some_and(|(source, unit)| source == entity.source && unit == entity.unit)
+    {
+        return true;
+    }
+    pin == entity.name || pin == entity.unit
+}
+
 /// `needle` (déjà minuscule, en chars) apparaît dans `name`, insensible à la casse, sans allouer
-/// par entité.
-/// `shortcut: minuscules Unicode sur un seul caractère (É → é) ; les extensions sur plusieurs
-/// caractères (İ) ne correspondent pas, à passer en `to_lowercase` complet si des noms dans cette
-/// écriture apparaissent`.
+/// par entité. Les mappings Unicode de plusieurs caractères sont parcourus comme un flux.
 pub(crate) fn name_contains(name: &str, needle: &[char]) -> bool {
     if needle.is_empty() {
         return true;
     }
-    let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
-    'start: for (i, c) in name.char_indices() {
-        if lower(c) != needle[0] {
+    let mut chars = name.chars().flat_map(|c| c.to_lowercase());
+    'start: while let Some(c) = chars.next() {
+        if c != needle[0] {
             continue;
         }
-        let mut chars = name[i + c.len_utf8()..].chars();
+        let mut rest = chars.clone();
         for &n in &needle[1..] {
-            match chars.next() {
-                Some(hc) if lower(hc) == n => {}
+            match rest.next() {
+                Some(hc) if hc == n => {}
                 _ => continue 'start,
             }
         }
@@ -713,6 +795,44 @@ mod tests {
         assert!(!name_contains("nginx", &n("ginx2")));
         assert!(!name_contains("ab", &n("abc")));
         assert!(name_contains("aa", &n("a")));
+        assert!(name_contains("İstand", &n("i̇stand")));
+        assert!(name_contains("İstand", &n("i")));
+    }
+
+    #[test]
+    fn epinglage_stable_distingue_les_memes_noms() {
+        let mut app = App::new();
+        let mut service = entity(Kind::Service, "same", Status::Running);
+        service.source = "systemd";
+        service.unit = "same.service".into();
+        let mut container = entity(Kind::Container, "same", Status::Running);
+        container.source = "docker";
+        container.unit = "abc123".into();
+        app.apply(snap(vec![service, container]));
+        app.pinned = vec![pin_key(&app.entities[1])];
+        assert_eq!(app.rows(), [1]);
+        assert!(app.is_pinned(&app.entities[1]));
+        assert!(!app.is_pinned(&app.entities[0]));
+    }
+
+    #[test]
+    fn layout_ancien_est_migre_sans_choisir_une_entite() {
+        let mut app = App::new();
+        let mut service = entity(Kind::Service, "same", Status::Running);
+        service.source = "systemd";
+        service.unit = "same.service".into();
+        let mut container = entity(Kind::Container, "same", Status::Running);
+        container.source = "docker";
+        container.unit = "abc123".into();
+        app.pinned = vec!["same".into()];
+        app.apply(snap(vec![service, container]));
+        assert!(app.layout_dirty);
+        assert_eq!(app.pinned.len(), 2);
+        assert_eq!(app.rows().len(), 2);
+        for e in &app.entities {
+            assert!(app.pinned.contains(&pin_key(e)));
+            assert!(app.is_pinned(e));
+        }
     }
 
     /// La zone de logs suit la carte sélectionnée ; une carte qui part la referme (`logs_open` à
@@ -787,6 +907,7 @@ mod tests {
         app.open_picker();
         app.toggle_pin();
         assert!(app.layout_dirty);
+        assert_eq!(app.pinned, ["test:nginx"]);
         app.clear_pins();
         assert!(app.layout_dirty);
     }
@@ -830,7 +951,7 @@ mod tests {
         );
         // Une entité épinglée qui disparaît de la collecte laisse sa carte partir, sans panic.
         app.apply(snap(vec![entity(Kind::Service, "a", Status::Running)]));
-        assert_eq!(app.pinned, ["c", "a"]);
+        assert_eq!(app.pinned, ["c", "test:a"]);
         assert_eq!(app.rows().len(), 1);
     }
 

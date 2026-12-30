@@ -1,138 +1,155 @@
-# Audit de dashtop — relecture revérifiée
+# Audit de dashtop — correctifs revérifiés
 
-Audit du 29/12/2026, sur le commit `780e4dd`.
+Audit initial du 29/12/2026 sur le commit `780e4dd`. Correctifs appliqués le 30/12/2026 dans
+l'arbre de travail (`HEAD cedfffb`, modifications non commitées).
 
-Périmètre : relecture statique du code Rust, des tests, de la configuration, de la documentation et des fichiers de packaging. Seul `AUDIT.md` a été modifié ; aucun correctif du code source n'a été appliqué.
+Périmètre : relecture statique du code Rust, des tests, de la configuration et de la
+documentation, puis exécution de la suite de tests. Aucun daemon Docker/Podman ou systemd réel,
+aucun terminal hostile, NFS ou charge système n'a été validé.
 
 ## Verdict
 
-Le collecteur lit les statistiques systemd, Docker et Podman ; la boucle UI ne refait pas ces échantillons, mais lance les lectures de logs. Le programme écrit cependant des fichiers d'état (`layout.toml` et `dashtop.log`). Les tests passent, mais plusieurs valeurs affichées, clés d'épinglage et lectures de logs peuvent être incorrectes.
+Les correctifs de justesse demandés ont été appliqués et revérifiés : identification des sources,
+absence de compteurs inventés, épinglages stables avec migration des layouts anciens,
+conservation des derniers échantillons, delta CPU avant troncature, chemins cgroup exacts
+prioritaires et Unicode complet. Le diff de travail contient aussi les protections de chemins,
+du journal et des logs déjà présentes.
 
-Les priorités sont : la source Podman étiquetée `docker`, le réseau fabriqué à zéro, les épinglages indexés par nom, la perte des entités après timeout et la limite appliquée avant le delta CPU.
-
-Les anciennes mesures de CPU, RSS, threads, nombre de crates, taille du binaire et gains chiffrés ne sont pas reprises : elles n'ont pas été revérifiées sur ce commit.
+Les limites restantes sont explicites : les candidats cgroup Docker/Podman restent un repli
+heuristique lorsque `/proc/<pid>/cgroup` est indisponible ; si le fichier du PID est lisible mais
+ne donne pas de chemin v2 valide, aucun repli deviné n'est utilisé. La limite globale peut encore
+exclure du rendu une carte épinglée, et les séries, compteurs et logs conservent leur clé `unit`
+existante. Les chantiers de design « inspection avant limit » et « cache positions() » n'ont pas
+été entrepris.
 
 ## Vérifications effectuées
 
-- `cargo test --all-features` : **168 tests réussis, 0 échec** — 152 tests de librairie, 1 test JSON, 14 tests de rendu et 1 test de snapshot.
-- `cargo fmt --check` et `cargo clippy` n'ont pas été validés : les sous-commandes `fmt` et `clippy` sont absents de cet environnement.
-- Relecture statique uniquement : aucun daemon Docker/Podman réel, aucun terminal hostile et aucune charge systemd réelle n'ont été testés.
-- L'ancienne affirmation d'injection terminal n'est pas confirmée par cette relecture et n'est pas présentée comme une faille démontrée.
+- `cargo test --all-features` : **178 tests réussis, 0 échec** — 162 tests de librairie, 1 test
+  JSON, 14 tests de rendu et 1 test de snapshot.
+- `git diff --check` : aucune erreur d'espace ou de fin de ligne.
+- `cargo fmt --check` et `cargo clippy` n'ont pas pu être exécutés : les sous-commandes sont
+  absents de cet environnement.
+- La baseline avant correctifs était de 168 tests réussis. Les tests ajoutés ou étendus couvrent
+  Unicode, l'épinglage stable et sa migration, le dernier échantillon, le delta avant limite,
+  l'intervalle, les liens symboliques, la lecture bornée, `ControlGroup` absolu/traversal et le
+  cgroup exact du PID d'un container.
 
-## 1. Constats confirmés dans le code
+## 1. Constats initiaux et correctifs
 
-### 1.1 Les conteneurs Podman listés sont étiquetés `docker`
+### 1.1 Les conteneurs Podman listés étaient étiquetés `docker` — corrigé
 
-**Fait confirmé.** `sources` construit bien une source nommée `podman` (`src/lib.rs:45-49`), mais `DockerSource::collect_one` appelle `entity` sans lui transmettre `self.name` (`src/source/docker.rs:86-123`). `entity` écrit alors `source: "docker"` en dur (`src/source/docker.rs:330-388`, notamment `:387`).
+`DockerSource::collect_one` transmet désormais `self.name` à `entity`. Les entités listées et
+inspectées portent donc `docker` ou `podman` selon la source, y compris pour le choix du socket
+dans `logs::socket_for`. Les événements utilisaient déjà cette source.
 
-Les logs utilisent cette étiquette pour choisir le socket (`src/logs.rs:73-91`). Une entité Podman peut donc utiliser le socket Docker si Docker est activé, ou être refusée si Docker est désactivé, au lieu d'utiliser le socket Podman. Les titres de cartes et le picker affichent aussi cette source erronée (`src/ui/mod.rs:383-393`, `src/ui/mod.rs:718-730`).
+### 1.2 Un réseau non mesuré était transformé en zéro mesuré — corrigé
 
-Nuance : les entités issues du flux d'événements passent `self.name` à `event_entities`/`incident` (`src/source/docker.rs:182-186`, `src/source/docker.rs:199-267`) ; le défaut concerne les entités construites par `entity` à partir de `list_containers` et `inspect`.
+`entity` utilise `net_bytes(api)` sans repli `cgroup.map(|_| 0)`. Si l'API ne fournit pas de
+compteur réseau, `net_bytes` reste `None` et l'UI continue à afficher « non mesuré ».
 
-### 1.2 Un réseau non mesuré est transformé en zéro mesuré
+### 1.3 Les épinglages étaient indexés par nom affiché — corrigé pour les épinglages
 
-**Fait confirmé.** `net_bytes` ne lit que les compteurs réseau fournis par l'API (`src/source/docker.rs:309-316`). Or `stats` n'est demandé que lorsque `cgroup.is_none()` (`src/source/docker.rs:95-121`) : lorsqu'un cgroup est lisible, `api` vaut donc `None`. Puis `entity` exécute :
+Les nouvelles entrées utilisent `pin_key = source:unit`. `App::apply` migre les alias anciens
+dès que les entités sont connues : un alias non ambigu devient une clé stable ; si un ancien nom
+correspond à plusieurs entités, toutes les correspondances sont épinglées plutôt que de choisir
+arbitrairement la première. La migration marque `layout_dirty`, et la boucle écrit `layout.toml`
+après le snapshot. `read_pins` ne retire plus `.service`. `rows` résout d'abord la clé stable,
+puis les alias ; `toggle_pin` et `is_pinned` utilisent la même priorité. Les index évitent le
+produit cartésien pins × entités.
 
-```rust
-net_bytes(api).or_else(|| cgroup.map(|_| 0))
-```
+Les séries, compteurs et logs conservent leur clé `unit` existante ; aucune migration de ces
+structures n'a été faite dans ce correctif.
 
-à `src/source/docker.rs:373`. Le résultat est `Some(0)` au lieu de `None`.
+### 1.4 Un timeout supprimait les entités de la source — corrigé
 
-L'UI teste `is_some()` pour décider si le compteur est mesuré et dessine le graphe en conséquence (`src/ui/mod.rs:490-518`, `src/ui/mod.rs:531-545`, `src/ui/mod.rs:648-660`). Un container avec cgroup lisible peut ainsi afficher un débit réseau `0B/s` présenté comme mesuré, alors qu'aucun compteur réseau n'a été lu.
+Le collecteur conserve un dernier `Vec<Entity>` par source. Un timeout, ou une liste vide avec un
+statut `Degraded`, réutilise ce dernier échantillon au lieu de renvoyer une liste vide. Le dernier
+pourcentage CPU est conservé sur ce chemin. Le test `source_lente_garde_dernier_echantillon`
+vérifie ce comportement.
 
-### 1.3 Les épinglages sont indexés par nom affiché, pas par entité stable
+### 1.5 La limite excluait une entité avant son delta CPU — corrigé pour les compteurs
 
-**Fait confirmé.** `pinned` est un `Vec<String>` de noms (`src/app.rs:60-70`). `rows` associe les noms à la première entité ayant ce nom (`src/app.rs:188-209`), et `toggle_pin` enregistre également le nom (`src/app.rs:218-230`). Le picker, lui, résout les lignes par `unit` (`src/app.rs:261-269`).
+`update_cpu_delta` est appelé sur chaque échantillon complet de source avant le tri et la
+troncature. L'ensemble `seen` est construit avant la limite, donc `rates.prev` ne purge pas les
+compteurs des entités simplement exclues de l'affichage. La limite globale reste une borne de
+rendu ; elle ne garantit pas qu'une carte épinglée exclue sera affichée.
 
-Si un service et un container portent le même nom affiché, une seule entité est résolue pour les cartes épinglées ; le marqueur du picker peut aussi marquer les deux par leur nom (`src/ui/mod.rs:718-724`). Les séries, compteurs et logs utilisent une autre clé, `unit` (`src/app.rs:150-180`, `src/app.rs:313-350`). Une clé stable devrait donc distinguer au moins la source et l'unité, avec une migration du layout existant.
+### 1.6 Chemins cgroup devinés et repli sur un PID — corrigé pour les chemins fournis
 
-Limite déjà annotée dans le code : `read_pins` applique `strip_service` à tous les épinglages (`src/layout.rs:76-83`). Un container dont le nom se termine par `.service` peut ainsi perdre son épinglage.
+Systemd lit `UnitProps.ControlGroup` et le normalise avec `control_group_path` : un chemin absolu
+est rebasé sous `cgroup_root`, et un traversal `..` est refusé. Si le chemin est vide ou invalide,
+aucune statistique n'est inventée ; les candidats devinés et le repli `/proc/<MainPID>` ne sont
+plus utilisés par cette source.
 
-### 1.4 Un timeout supprime les entités de la source au lieu de conserver le dernier échantillon
+Docker/Podman lisent `/proc/<pid>/cgroup` (`0::`) via `container_stats` et utilisent ce chemin exact
+en priorité. Si le fichier du PID est lisible mais ne fournit pas de chemin v2 valide, aucun
+candidat deviné n'est utilisé. Si `/proc` est indisponible, `container_candidates` reste un repli
+heuristique ; son exactitude sur une machine réelle n'a pas été mesurée.
 
-**Fait confirmé.** À timeout, le collecteur fabrique `Vec::new()` et un statut dégradé (`src/collector.rs:90-103`). La fusion et `App::apply` remplacent alors les entités par le snapshot (`src/collector.rs:107-124`, `src/app.rs:133-148`). Les entités de la source expirée disparaissent ; les entités des autres sources restent.
+### 1.7 Recherche insensible à la casse limitée à un caractère Unicode — corrigé
 
-Le timeout interne de systemd contient le commentaire « Le tour précédent reste affiché », mais retourne aussi `Vec::new()` (`src/source/systemd.rs:181-194`). Le test `source_lente_est_coupee_par_le_timeout` vérifie explicitement une liste vide après timeout (`src/collector.rs:375-405`). Aucun dernier échantillon de la source n'est conservé dans ce chemin.
+`name_contains` parcourt `flat_map(|c| c.to_lowercase())`, donc les mappings Unicode de plusieurs
+caractères sont pris en compte sans allocation par entité. Les tests couvrent notamment `İ` et son
+mapping minuscule.
 
-### 1.5 La limite peut exclure une entité avant le calcul de son delta CPU
+## 2. Risques de robustesse et de sécurité
 
-**Fait confirmé.** Chaque source est triée et tronquée avant `apply_cpu_delta` (`src/collector.rs:107-122`), puis la liste fusionnée est triée et tronquée une seconde fois (`src/collector.rs:123-124`). `apply_cpu_delta` ne met à jour que les entités présentes et ne conserve dans `rates.prev` que ces entités (`src/collector.rs:49-58`).
+### 2.1 Écritures suivant les liens symboliques — protections ajoutées
 
-Une entité exclue avant le delta ne reçoit pas de nouveau pourcentage et perd son état de comparaison ; une entité exclue par la limite globale perd aussi son état après le delta. Une carte épinglée peut donc ne pas figurer dans les entités conservées. Le premier échantillon d'une entité à compteur cumulatif a encore `cpu_pct = 0` (`src/collector.rs:34-43`, `src/collector.rs:49-53`).
+`write_no_follow`, `open_append_no_follow` et `open_read_no_follow` appliquent `libc::O_NOFOLLOW`
+à l'ouverture. Le journal, son trim et le fichier temporaire du layout utilisent ces helpers. Un
+test vérifie qu'un lien symbolique final est refusé et que sa cible n'est pas modifiée.
 
-### 1.6 Les chemins cgroup sont devinés et le repli ne mesure qu'un PID
+La protection porte sur le dernier composant ; les répertoires parent symboliques ne sont pas
+audités comme une protection contre toutes les attaques de chemins.
 
-**Fait confirmé.** Pour systemd, les candidats sont seulement `system.slice/<unit>` et `user.slice/<unit>` (`src/cgroup.rs:33-39`). `UnitProps` ne contient pas `ControlGroup` (`src/source/systemd.rs:47-68`, `src/source/systemd.rs:261-271`). Si aucun candidat n'est lisible, le repli lit `/proc/<MainPID>` et retourne `pids = 1` (`src/cgroup.rs:153-180`, `src/source/systemd.rs:328-333`).
+### 2.2 Base de journal relative — corrigé
 
-Une unité placée dans un sous-slice non deviné peut donc être représentée par les statistiques du seul PID principal, et non par celles du cgroup complet. Pour les containers, les chemins sont également énumérés selon plusieurs conventions (`src/cgroup.rs:41-79`) ; le repli API `stats` n'est tenté que si le cgroup est absent et si le container n'a pas déjà été marqué en échec (`src/source/docker.rs:95-121`). L'ampleur de l'erreur sur une machine réelle n'a pas été mesurée.
+`log_dir` et `log_path` retournent `Option<PathBuf>` et refusent une base vide ou relative. `main`
+refuse de démarrer avec un chemin d'état invalide au lieu d'écrire dans le répertoire courant.
 
-### 1.7 La recherche insensible à la casse a une limite Unicode explicite
+### 2.3 Journal borné seulement au démarrage — corrigé
 
-**Limite confirmée dans le code.** `name_contains` ne conserve que le premier caractère de `to_lowercase` (`src/app.rs:454-463`). Les correspondances nécessitant un mapping Unicode de plusieurs caractères ne sont donc pas couvertes ; le commentaire `shortcut:` le signale lui-même (`src/app.rs:456-458`). L'impact dépend des noms réellement utilisés.
+`LogWriter` vérifie la taille à chaque écriture et appelle `trim_log` au-delà de 8 MiB. La rotation
+conserve la fin du journal et saute la première ligne coupée.
 
-## 2. Risques de robustesse et de sécurité conditionnels
+### 2.4 Intervalle non fini ou non borné — corrigé
 
-Les mécanismes ci-dessous sont présents dans le code. Leur exploitation dépend de l'environnement : privilèges, répertoire courant, liens symboliques ou `PATH` contrôlé par un tiers.
+`clamp_interval` borne les valeurs finies à `[0,05 s ; 86400 s]` et remplace NaN/infinis par 1 s.
+Les tests couvrent les valeurs invalides et les bornes.
 
-### 2.1 Les écritures ne protègent pas contre les liens symboliques
+### 2.5 Panic en mode `--json` écrivant sur stdout — corrigé
 
-`layout.toml.tmp` est écrit avec `std::fs::write` avant le `rename` (`src/layout.rs:44-50`). Le journal est réécrit avec `std::fs::write` (`src/main.rs:141-164`) et ouvert en ajout avec `OpenOptions`, sans option `O_NOFOLLOW` (`src/main.rs:166-171`, `src/lib.rs:327-333`).
+`install_panic_hook(log, terminal)` ne restaure le terminal que lorsque `terminal` vaut vrai.
+`main` passe `!args.json`, donc le mode JSON n'émet pas de séquence de restauration sur stdout.
 
-Si un attaquant local peut créer ces chemins comme liens symboliques vers un fichier accessible en écriture, l'écriture peut modifier la cible. Le `rename` final ne protège pas la première écriture. Une exécution privilégiée aggrave le risque ; aucune exploitation n'a été testée.
+### 2.6 `journalctl` résolu via `PATH` — corrigé
 
-### 2.2 Une base de journal relative est possible
-
-`log_dir` utilise `XDG_STATE_HOME`, sinon `HOME/.local/state` (`src/lib.rs:312-325`). Si `XDG_STATE_HOME` est présent mais vide, la base est relative `dashtop` ; s'il est absent et `HOME` absent ou vide, elle devient `.local/state/dashtop`, également relative. `main` crée ce répertoire et initialise le journal avant de tester `--json` (`src/main.rs:52-58`).
-
-Depuis un répertoire inscriptible, dashtop peut donc écrire dans un chemin relatif au lieu de refuser cette configuration. Le risque est surtout pertinent avec des privilèges élevés.
-
-### 2.3 Le journal n'est borné qu'au démarrage
-
-`trim_log` ne conserve que les 8 derniers Mo au démarrage (`src/main.rs:138-164`). Pendant la session, le writer ouvre le fichier en ajout et aucune rotation n'est faite (`src/main.rs:166-179`). Un avertissement de timeout peut être émis à chaque tour (`src/collector.rs:93-100`), ce qui peut faire croître le journal sans borne.
-
-### 2.4 L'intervalle n'a pas de validation de finitude ni de borne haute
-
-`clamp_interval` applique seulement `secs.max(0.05)` avant `Duration::from_secs_f64` (`src/lib.rs:335-338`). La configuration et le CLI transportent un `f64` sans validation explicite préalable (`src/config.rs:121-167`, `src/config.rs:209-247`, `src/main.rs:28-30`). Une valeur positive non finie ou trop grande peut provoquer un panic dans le constructeur de `Duration`.
-
-### 2.5 Un panic en mode `--json` peut écrire des séquences terminal sur stdout
-
-Le hook de panic est installé avant la branche `--json` (`src/main.rs:52-58`). Il appelle toujours `restore_terminal`, qui exécute `LeaveAlternateScreen` sur `io::stdout()` (`src/lib.rs:283-309`). Si `export_json` panique (`src/main.rs:80-113`), des séquences de restauration peuvent donc apparaître sur stdout en plus du JSON ou à la place de sa sortie normale. Le chemin JSON nominal ne fait pas cette restauration.
-
-### 2.6 `journalctl` est résolu via `PATH`
-
-`Command::new("journalctl")` lance directement le programme, sans interpreteur shell, mais sa résolution utilise `PATH` (`src/logs.rs:94-106`). Avec une exécution privilégiée et un `PATH` contenant un répertoire inscriptible par un tiers, un autre programme peut être résolu. Ce cas n'a pas été testé.
+`logs::run` essaie uniquement `/usr/bin/journalctl`, `/bin/journalctl` et
+`/run/current-system/sw/bin/journalctl`, sans résolution via `PATH`.
 
 ## 3. Bornes de ressources et lectures de logs
 
-### 3.1 La limite de 200 lignes arrive après la collecte de la sortie
+### 3.1 Sortie de `journalctl` et logs de container non bornés en mémoire — corrigé
 
-`journal` demande `-n 200` (`src/logs.rs:38-42`), mais `run` attend `child.wait_with_output()` avant d'appliquer `.lines().take(MAX_LINES)` (`src/logs.rs:94-132`). La sortie standard et l'erreur standard sont donc collectées en mémoire avant la borne de lignes ; une ligne JSON très longue n'est pas bornée en octets.
+La sortie standard et l'erreur standard de `journalctl` sont lues en parallèle avec une limite de
+1 MiB chacune (un octet supplémentaire sert à détecter le dépassement), sous un timeout global. Les
+logs de container sont consommés pendant le stream avec les bornes `MAX_LINES` et `MAX_BYTES` ;
+la lecture s'arrête dès que la borne est atteinte.
 
-Les logs de container collectent aussi les chunks du flux avant de les découper en lignes et d'appliquer `take(MAX_LINES)` (`src/logs.rs:45-69`). Le timeout borne la durée d'attente, pas la taille mémoire des chunks. Aucune consommation mémoire maximale n'a été mesurée.
+### 3.2 Pool de logs sans clé en vol — corrigé
 
-### 3.2 Le pool de logs ne suit pas les unités déjà en vol
+La boucle suit les unités en vol dans un `HashSet` jusqu'à la réception du résultat. Le pool
+conserve `(unité, JoinHandle)` et ne relance pas une lecture dont le résultat est encore en vol.
+La limite de quatre lectures reste en place.
 
-Le pool conserve seulement des `JoinHandle`, sans clé d'unité (`src/lib.rs:152-178`). Une entité absente de `card_logs` et de `card_log_errors` peut être relancée alors qu'une lecture est encore dans le pool ou que son résultat n'a pas encore été appliqué (`src/app.rs:313-330`).
+## 4. Documentation et limites
 
-Des frappes clavier pendant une lecture lente peuvent ainsi produire des lectures dupliquées pour la même carte. La limite de quatre handles borne la mémoire du pool, pas le nombre de lectures en vol par unité.
-
-## 4. Coûts présents dans le code, gains non mesurés
-
-Les appels suivants existent, mais leur coût en CPU, threads ou octets n'a pas été mesuré sur ce commit :
-
-1. **Systemd :** `ListUnits`, puis un `GetAll` par service à chaque échantillon, avec un parallélisme borné à 16 (`src/source/systemd.rs:105-133`, `src/source/systemd.rs:145-180`). Un cache est une piste, pas un gain démontré.
-2. **Docker/Podman :** `inspect` pour chaque container listé et lecture du flux `events` à chaque échantillon (`src/source/docker.rs:86-123`, `src/source/docker.rs:147-193`, `src/source/docker.rs:197-228`). Le repli `stats` est conditionnel, pas systématique.
-3. **Hôte :** `disks.refresh(true)` à chaque échantillon hôte effectivement lancé, alors que seule la monture `/` est affichée (`src/host.rs:97-114`). `HostTask` évite les échantillons concurrents et conserve les dernières statistiques en cas de timeout (`src/collector.rs:139-195`). Le coût d'un montage bloquant n'a pas été mesuré.
-4. **Processus dashtop :** `self_proc` divise le temps CPU cumulé par le temps écoulé depuis `starttime` (`src/host.rs:48-79`), et l'UI affiche cette valeur (`src/ui/mod.rs:148-175`). Il s'agit d'une moyenne depuis le démarrage du processus, pas du CPU de l'intervalle courant.
-
-## 5. Tests, documentation et limites déjà annotées
-
-- Les tests actuels sont verts, mais plusieurs tests d'intégration appellent `App::start`, qui lit le layout réel de l'utilisateur (`src/app.rs:122-130`, `tests/render.rs:348-416`). Le test de layout modifie aussi `XDG_STATE_HOME` (`src/layout.rs:153-177`). Leur isolation dépend donc de l'environnement, même si la suite passe.
-- `Architecture.md:250-254` liste `palette` et `thiserror`, absents des dépendances de `Cargo.toml:9-30`. La documentation omet aussi `futures-util`, déclaré à `Cargo.toml:14`. Ces deux points doivent être resynchronisés.
-- Les séries ne couvrent que les entités conservées par `limit` (`src/app.rs:154-155`, `src/collector.rs:113-124`). La limite et ses conséquences sont donc une limite explicite du code, pas une optimisation mesurée.
-- Les affirmations sur crane/`cargoHash`, les versions de dépendances et les gains de crates ou de binaire ne sont pas revérifiées et ne sont pas reprises comme constats.
-
-## Limites de cette relecture
-
-Cet audit est statique, complété par l'exécution des tests sur le commit `780e4dd`. Il ne mesure pas les performances et ne valide pas le comportement sur un vrai systemd, Docker, Podman, NFS ou terminal. Les risques conditionnels doivent être reproduits avant d'être qualifiés d'exploitabilité démontrée.
+- `Architecture.md` a été resynchronisé : `futures-util` et `libc` sont listés, `palette` et
+  `thiserror` sont retirés, et les comportements de cgroup, logs, épinglages et journal sont mis à
+  jour.
+- Les coûts systemd/Docker/hôte déjà listés dans l'audit initial ne sont pas présentés comme des
+  gains mesurés.
+- Les tests ne valident pas un vrai systemd, Docker, Podman, NFS ou terminal. Les risques
+  conditionnels liés aux privilèges et aux chemins parent symboliques restent à reproduire avant
+  d'être qualifiés d'exploitabilité démontrée.

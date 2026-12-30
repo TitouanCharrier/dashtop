@@ -6,9 +6,10 @@ Look de type btop/bashtop, thèmes chargeables, **lecture seule**.
 
 ## Principes (non négociables)
 
-1. **Zéro dépendance à une lib C au runtime.** Le binaire doit tourner sur un Linux inconnu après un
-   `scp`. Donc : que du Rust pur (`zbus`, `bollard`, `sysinfo`, lecture de fichiers), `journalctl`
-   appelé en subprocess et jamais lié.
+1. **Pas de bibliothèque C supplémentaire au runtime.** Le binaire doit tourner sur un Linux inconnu
+   après un `scp`. Le code utilise Rust (`zbus`, `bollard`, `sysinfo`, lecture de fichiers) ;
+   `libc` ne fournit que la constante `O_NOFOLLOW`. `journalctl` est appelé en subprocess et jamais
+   lié.
 2. **Une seule structure de données** pour toute l'UI. Les sources la remplissent, l'UI ne connaît
    rien d'autre.
 3. **La dégradation est le design central** : l'absence de systemd, de Docker, de privilèges ou de
@@ -45,7 +46,7 @@ pub struct Entity {
 
 pub enum SourceStatus {
     Ready,
-    Degraded(String),   // ex: "cgroup v1 : stats du PID principal seulement"
+    Degraded(String),   // ex: "cgroup v1 : statistiques non lues"
     Unavailable(String),// ex: "/var/run/docker.sock: permission denied"
 }
 
@@ -62,28 +63,32 @@ pub trait Source: Send + Sync {
 
 | Donnée | Systemd | Docker / Podman |
 |---|---|---|
-| Existence, état, uptime, restarts, code de sortie | D-Bus (`zbus`) : `ListUnits` (état, description) puis `GetAll` par unité (`Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp`) | `bollard` `/containers/json`, `inspect` → `State.Status/ExitCode/OOMKilled/StartedAt/FinishedAt` |
-| RAM / CPU | **cgroup v2** : `memory.current`, `cpu.stat` (`usage_usec`), `pids.current` | cgroup v2 (même walker, sous `/sys/fs/cgroup/.../docker/`) ; repli `stats` de l'API |
+| Existence, état, uptime, restarts, code de sortie | D-Bus (`zbus`) : `ListUnits` (état, description) puis `GetAll` par unité (`Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp`, `ControlGroup`) | `bollard` `/containers/json`, `inspect` → `State.Status/ExitCode/OOMKilled/StartedAt/FinishedAt` |
+| RAM / CPU | **cgroup v2** à `ControlGroup` : `memory.current`, `cpu.stat` (`usage_usec`), `pids.current` ; aucun repli deviné/PID si le chemin est absent | cgroup du PID via `/proc/<pid>/cgroup`, candidats Docker/Podman seulement en repli ; `stats` de l'API |
 | Logs | `journalctl -u <unit> -n 200 -o json --no-pager` (subprocess, à la demande) | `container_logs` (`tail`, `since`, `timestamps`) |
 | Code de sortie / OOM | `Result` + `ExecMainStatus` + `NRestarts` | `State.ExitCode` / `OOMKilled` |
 | Événements (crash live) | — | flux `events` de l'API (branché, borné) |
 
-- **cgroup v2 = la voie principale** : un seul walker de fichiers donne RAM/CPU des services *et*
-  des containers, sans dépendre de la D-Bus ni du daemon. Détection : existence de
-  `/sys/fs/cgroup/cgroup.controllers`.
+- **cgroup v2 = la voie principale** : un walker de fichiers donne RAM/CPU des services et des
+  containers. Systemd utilise le chemin `ControlGroup` fourni par D-Bus ; sans lui, aucune
+  statistique devinée ou limitée au PID principal n'est inventée. Docker/Podman privilégient le
+  cgroup exact du PID via `/proc/<pid>/cgroup` ; les candidats restent un repli si `/proc` est
+  indisponible. Détection : existence de `/sys/fs/cgroup/cgroup.controllers`.
 - **Deux appels D-Bus par tour, pas plus** : `ListUnits` puis `GetAll` par unité (parallèle, sous
   le timeout). `ObjectManager.GetManagedObjects` est écarté : la politique D-Bus de systemd
   (`org.freedesktop.systemd1.conf`) ne l'ouvre qu'à root, un utilisateur normal reçoit
   `AccessDenied` et n'a aucun service à l'écran.
-- `shortcut: cgroup v1 = stats du PID principal (`/proc/<pid>/status` VmRSS, `/proc/<pid>/stat`),
-  à monter si un parc concerné existe`.
+- **cgroup v1** : la source systemd ne retombe plus sur `/proc/<pid>` ; elle signale
+  `Degraded: statistiques non lues` au lieu d'inventer une mesure du seul PID principal.
 - % CPU = delta : les compteurs (cgroup `usage_usec`, API Docker) sont **cumulatifs**. Le collecteur
-  conserve l'échantillon N-1 par entité et calcule
-  `Δusage_usec / Δtemps_wall` rapporté au nombre de cœurs. Jamais dans le code de rendu.
+  conserve l'échantillon N-1 par source et calcule `Δusage_usec / Δtemps_wall` rapporté au nombre
+  de cœurs **avant** la limite. Un timeout réutilise le dernier échantillon, y compris son dernier
+  pourcentage. Jamais dans le code de rendu.
 - Logs jamais lus par frame : un subprocess unique pour la carte sélectionnée, tué quand la carte
   change (`kill_on_drop`, `JoinHandle::abort` quand la zone se ferme). Les autres cartes épinglées
-  sont lues une seule fois en arrière-plan, 4 tâches à la fois : le rendu ne fait que lire ce que
-  le pool a déjà rapporté.
+  sont lues en arrière-plan, 4 tâches à la fois ; une clé reste en vol jusqu'à la réception du
+  résultat pour éviter les lectures dupliquées. Le rendu ne fait que lire ce que le pool a déjà
+  rapporté.
 - Flux `events` Docker : fenêtre finie de 60 s, 20 événements max, filtres `die`/`oom`/`kill`.
   Un container supprimé réapparaît sur sa carte avec son code de sortie.
 
@@ -94,7 +99,7 @@ tokio::main
  ├─ tâche de collecte (tick = interval de la config)
  │    ├─ sleep(interval) OU réveil immédiat sur le canal tick (touche `r`)
  │    ├─ for source in sources: sample()        (timeout 900 ms/source)
- │    ├─ fusion + deltas (échantillon N-1) + tri + limite
+ │    ├─ delta par source (échantillon N-1) + tri/limite, puis fusion + tri/limite
  │    ├─ stats hôte (sysinfo) -> Snapshot.host
  │    └─ tx.send(Snapshot)
  └─ boucle ratatui : lit mpsc::Receiver, stocke le dernier Snapshot, rend sur événement
@@ -102,13 +107,14 @@ tokio::main
 ```
 
 - La collecte n'est **jamais** dans le thread d'affichage. L'UI ne rend que le dernier snapshot.
-- Une source qui dépasse son timeout passe en `Degraded("timeout")`, le tick continue.
+- Une source qui dépasse son timeout passe en `Degraded("timeout")` et réutilise son dernier
+  échantillon ; le tick continue.
 - Historique des séries (sparklines) : anneau de 300 points **par entité dans `App`**
   (`App.series`), pas dans la source. Les entités qui disparaissent sont purgées.
 - Bornes de rendu : tri + `limit` avant de dessiner (un serveur à 300 containers ne dessine pas
-  300 graphes). `limit` est aussi appliqué **par source** avant la fusion, pour qu'un gros parc
-  ne grossisse pas la fusion ; à 0 % CPU le tri se départage par nom, donc une source très
-  fournie peut occuper toute la liste : c'est le `limit` de la config qui la dégage (défaut 200).
+  300 graphes). Le delta est calculé avant la troncature **par source**, puis la liste est bornée
+  avant la fusion et de nouveau après. À 0 % CPU le tri se départage par nom ; la limite globale
+  peut encore exclure une carte épinglée du rendu.
 
 ## UI
 
@@ -147,8 +153,9 @@ tokio::main
   de recherche :
   tous les services et containers de la machine, dans l'ordre du tri **gelé à l'ouverture** (les
   échantillons suivants ne déplacent pas les lignes sous le curseur), filtre tapé, flèches, `Entrée`
-  épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages vivent dans le processus, pas
-  dans la config.
+  épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages utilisent la clé stable
+  `source:unité` et sont persistés dans `layout.toml` ; les anciennes entrées par nom/unité sont
+  migrées à la première collecte, sans choisir arbitrairement parmi des correspondances ambiguës.
 - **Carte** : cadre arrondi (`BorderType::Rounded`), **bordure et titre à la couleur de l'état**
   (`status_color`) ; carte sélectionnée = `BorderType::Double` en `Modifier::BOLD`, autres cartes en
   `Modifier::DIM` (la sélection se lit au trait, pas à la couleur). Titre `nom · source · état`.
@@ -168,9 +175,11 @@ tokio::main
   entre deux couleurs selon la valeur (~15 lignes, pas un crate).
 - Icônes Nerd Font **optionnelles** avec repli ASCII : le rendu ne doit pas casser sur un terminal
   dépouillé.
-- Intégrité du terminal : hook de panic qui journalise dans un fichier puis
-  `disable_raw_mode` + restauration ; gestion `Resize` ; SIGINT/SIGTERM propres ; journalisation
-  dans un fichier (`$XDG_STATE_HOME/dashtop/log`), jamais stdout.
+- Intégrité du terminal : en TUI, le hook de panic journalise puis fait
+  `disable_raw_mode` + restauration ; en `--json`, aucune restauration terminal n'est écrite sur
+  stdout. Gestion `Resize` ; SIGINT/SIGTERM propres. Le journal est dans un chemin d'état absolu
+  (`$XDG_STATE_HOME/dashtop/dashtop.log`, sinon `$HOME/.local/state/dashtop/dashtop.log`), avec
+  rotation au-delà de 8 MiB.
 
 ## Configuration
 
@@ -218,7 +227,7 @@ horloge monotone, il ne sort pas du JSON.
 | `GetAll` refusé sur les unités | services affichés sans uptime ni code de sortie, `Degraded: propriétés unités : …` |
 | `docker.sock` absent | `Unavailable: socket introuvable` |
 | `docker.sock` non lisible | `Unavailable: permission denied — groupe docker` |
-| cgroup v1 | `Degraded: stats du PID principal` |
+| cgroup v1 | `Degraded: statistiques non lues` ; pas de repli systemd deviné/PID |
 | Journal système illisible | zone de logs vide + `journalctl : accès refusé` |
 | `journalctl` absent (non-systemd) | `Logs indisponibles sur cet hôte` |
 
@@ -230,10 +239,10 @@ Règle : **la raison est lisible à l'écran**, pas enfouie dans un fichier de l
 src/main.rs        args (clap), hook de panic, init/restauration terminal, run loop
 src/app.rs         App : Vec<Entity>, cartes épinglées, sélection, filtre, anneaux de séries, thème
 src/collector.rs   tick, fan-out, timeout, deltas, tri/limite -> Snapshot (premier échantillon immédiat)
-src/cgroup.rs      walker cgroup v2 + repli /proc
+src/cgroup.rs      walker cgroup v2 ; ControlGroup systemd, cgroup PID exact, repli Docker/Podman
 src/host.rs        sysinfo : load, CPU par cœur, RAM, swap, disque, uptime + CPU/RAM de dashtop (/proc/self)
-src/layout.rs      les cartes épinglées et leur ordre, dans $XDG_STATE_HOME/dashtop/layout.toml
-src/logs.rs        journalctl -o json (borne de lignes, timeout) / bollard logs
+src/layout.rs      épinglages `source:unité` et ordre, dans un chemin d'état absolu (écritures nofollow)
+src/logs.rs        journalctl en chemins absolus, sortie bornée / bollard logs borné
 src/source/mod.rs  trait Source, SourceStatus, fusion
 src/source/systemd.rs   zbus : `ListUnits` + `Properties.GetAll`
 src/source/docker.rs    bollard : list, inspect, stats, logs, events
@@ -249,9 +258,10 @@ Sens des dépendances autorisé : `main → app/ui/collector`, `collector → so
 
 ## Dépendances
 
-`ratatui`, `crossterm`, `tokio`, `zbus`, `bollard`, `sysinfo`, `serde`, `serde_json`, `toml`,
-`clap`, `tracing`, `tracing-subscriber`, `palette`, `thiserror`.
-Dev/test : `insta`, `cargo-nextest`, `cargo-watch`, `clippy`, `rustfmt`, `rust-analyzer`.
+`ratatui`, `crossterm`, `futures-util`, `tokio`, `zbus`, `bollard`, `sysinfo`, `serde`,
+`serde_json`, `toml`, `clap`, `libc`, `tracing`, `tracing-subscriber`.
+Dev/test : `insta`. Les outils `cargo-nextest`, `cargo-watch`, `clippy`, `rustfmt` et
+`rust-analyzer` sont des outils externes, pas des dépendances Rust du crate.
 Pas de plugin system, pas de DB, pas de telemetry.
 
 ## Tests
@@ -303,5 +313,7 @@ config, support complet cgroup v1, base de stockage historique.
   l'app tourne mais ampute — c'est la source n°1 de « bug » rapporté, donc affiché à l'écran.
 - **Compteurs cumulatifs** : un CPU % calculé dans l'UI est faux. Test de delta obligatoire.
 - **Volume** : 300 containers → trier/limiter avant rendu, pas de `Chart` par entité.
-- **cgroup v1** : parc ancien (Docker + driver cgroup v1) → stats approximatives, à annoncer.
+- **cgroup v1** : les statistiques systemd ne sont pas devinées ; le statut est dégradé. Les
+  candidats Docker/Podman restent des heuristiques non validées sur parc réel, seulement si
+  `/proc/<pid>/cgroup` est indisponible.
 - **GPU** : hors périmètre « pur Rust », dépend de la config de l'hôte.

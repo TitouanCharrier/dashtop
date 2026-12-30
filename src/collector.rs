@@ -44,15 +44,20 @@ impl CpuRates {
     }
 }
 
-/// Applique le delta aux entités qui exposent un compteur cumulatif. Les autres (stats Docker)
-/// arrivent déjà avec un pourcentage.
-pub fn apply_cpu_delta(entities: &mut [Entity], rates: &mut CpuRates, now: Instant) {
+/// Met à jour le delta sans tronquer la liste : le collecteur conserve ainsi l'état des entités
+/// qui seront ensuite exclues par `limit`.
+fn update_cpu_delta(entities: &mut [Entity], rates: &mut CpuRates, now: Instant) {
     for e in entities.iter_mut() {
         if e.cpu_usage_usec > 0 {
             e.cpu_pct = rates.percent(&e.unit, e.cpu_usage_usec, now).unwrap_or(0.0);
         }
     }
-    // Les containers effacés ne doivent pas laisser leur compteur dans la table.
+}
+
+/// Applique le delta aux entités qui exposent un compteur cumulatif. Les autres (stats Docker)
+/// arrivent déjà avec un pourcentage, puis oublie les compteurs des entités absentes.
+pub fn apply_cpu_delta(entities: &mut [Entity], rates: &mut CpuRates, now: Instant) {
+    update_cpu_delta(entities, rates, now);
     let seen: HashSet<&str> = entities.iter().map(|e| e.unit.as_str()).collect();
     rates.prev.retain(|unit, _| seen.contains(unit.as_str()));
 }
@@ -71,6 +76,7 @@ pub async fn run(
     let mut system = Some(system);
     let mut disks = Some(disks);
     let mut host_task = HostTask::new();
+    let mut last: Vec<Vec<Entity>> = (0..sources.len()).map(|_| Vec::new()).collect();
 
     // Premier échantillon sans attendre l'interval : les cartes épinglées se peuplent dès le
     // démarrage, pas une intervalle plus tard.
@@ -106,20 +112,35 @@ pub async fn run(
 
         let mut entities = Vec::new();
         let mut statuses = Vec::new();
+        let mut seen = HashSet::new();
+        let now = Instant::now();
         for (i, (timeout, mut part)) in sampled.into_iter().enumerate() {
             // Le statut est lu après l'échantillon : c'est là qu'une source se déclare dégradée.
+            let timed_out = timeout.is_some();
             let status = timeout.unwrap_or_else(|| sources[i].status());
+            let reused = timed_out
+                || (part.is_empty() && matches!(&status, SourceStatus::Degraded(_)));
+            if reused {
+                // Conserver le dernier échantillon, y compris son dernier pourcentage CPU.
+                part = last[i].clone();
+            } else {
+                // Le delta est calculé avant la troncature : les entités exclues gardent leur état.
+                update_cpu_delta(&mut part, &mut rates, now);
+                last[i] = part.clone();
+            }
             statuses.push((sources[i].name(), status));
-            // Borné par source avant la fusion, sur le tri en cours : un gros parc ne grossit pas
-            // la fusion au-delà de `limit` entités par source.
+            seen.extend(part.iter().map(|e| e.unit.clone()));
+            // Borné par source après le delta, sur le tri en cours.
             sort_entities(&mut part, sort);
             part.truncate(limit);
             entities.append(&mut part);
         }
+        // Les entités absentes de l'échantillon complet perdent leur compteur, pas celles juste
+        // exclues de l'affichage.
+        rates.prev.retain(|unit, _| seen.contains(unit));
 
         // `shortcut: limit borne la liste triée de toutes sources confondues ; à 0 % CPU le tri
         // se départage par nom, la liste coupée est donc la fin de l'ordre alphabétique`.
-        apply_cpu_delta(&mut entities, &mut rates, Instant::now());
         sort_entities(&mut entities, sort);
         entities.truncate(limit);
 
@@ -402,6 +423,113 @@ mod tests {
         let snap = rx.recv().await.expect("un snapshot");
         assert!(snap.entities.is_empty());
         assert!(matches!(snap.sources[0].1, SourceStatus::Degraded(_)));
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn source_lente_garde_dernier_echantillon() {
+        struct Slow {
+            calls: Mutex<usize>,
+        }
+        impl Source for Slow {
+            fn name(&self) -> &'static str {
+                "slow"
+            }
+            fn status(&self) -> SourceStatus {
+                SourceStatus::Ready
+            }
+            fn sample(&self) -> Sample<'_> {
+                Box::pin(async move {
+                    let first = {
+                        let mut calls = self.calls.lock().unwrap();
+                        *calls += 1;
+                        *calls == 1
+                    };
+                    if first {
+                        return vec![entity("slow.service", 1_000_000)];
+                    }
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    vec![]
+                })
+            }
+        }
+        let (tx, mut rx) = mpsc::channel(2);
+        let (_, tick_rx) = mpsc::channel(1);
+        let handle = tokio::spawn(run(
+            vec![Box::new(Slow {
+                calls: Mutex::new(0),
+            }) as Box<dyn Source>],
+            Duration::from_millis(20),
+            SortKey::Cpu,
+            40,
+            tx,
+            tick_rx,
+        ));
+        let first = rx.recv().await.expect("premier snapshot");
+        assert_eq!(first.entities.len(), 1);
+        let second = rx.recv().await.expect("snapshot après timeout");
+        assert_eq!(second.entities.len(), 1);
+        assert_eq!(second.entities[0].unit, "slow.service");
+        assert!(matches!(second.sources[0].1, SourceStatus::Degraded(_)));
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn delta_avant_limite_conserve_entite_exclue() {
+        struct Scripted {
+            samples: Mutex<Vec<Vec<Entity>>>,
+        }
+        impl Source for Scripted {
+            fn name(&self) -> &'static str {
+                "scripted"
+            }
+            fn status(&self) -> SourceStatus {
+                SourceStatus::Ready
+            }
+            fn sample(&self) -> Sample<'_> {
+                Box::pin(async move {
+                    let mut samples = self.samples.lock().unwrap();
+                    if samples.is_empty() {
+                        Vec::new()
+                    } else {
+                        samples.remove(0)
+                    }
+                })
+            }
+        }
+        let pair = |usage| {
+            vec![
+                entity("a.service", usage),
+                entity("b.service", usage),
+            ]
+        };
+        let samples = vec![
+            pair(1_000_000),
+            pair(2_000_000),
+            vec![entity("b.service", 3_000_000)],
+        ];
+        let (tx, mut rx) = mpsc::channel(3);
+        let (_, tick_rx) = mpsc::channel(1);
+        let handle = tokio::spawn(run(
+            vec![Box::new(Scripted {
+                samples: Mutex::new(samples),
+            }) as Box<dyn Source>],
+            Duration::from_millis(20),
+            SortKey::Name,
+            1,
+            tx,
+            tick_rx,
+        ));
+        let first = rx.recv().await.expect("premier snapshot");
+        assert_eq!(first.entities.len(), 1);
+        let second = rx.recv().await.expect("second snapshot");
+        assert_eq!(second.entities.len(), 1);
+        let third = rx.recv().await.expect("troisième snapshot");
+        assert_eq!(third.entities[0].unit, "b.service");
+        assert!(
+            third.entities[0].cpu_pct > 0.0,
+            "l'entité exclue au second tour a conservé son compteur"
+        );
         handle.abort();
     }
 

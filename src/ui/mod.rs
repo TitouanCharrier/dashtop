@@ -717,7 +717,7 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
         .take(visible)
         .map(|(rank, &i)| {
             let e = &app.entities[i];
-            let pinned = app.pinned.contains(&e.name);
+            let pinned = app.is_pinned(e);
             Line::from(vec![
                 Span::styled(
                     if pinned { "* " } else { "  " },
@@ -761,7 +761,7 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
                 "Entrée = {} · Échap fermer · ordre figé · {} épinglée{}",
                 if app
                     .picker_current()
-                    .is_some_and(|e| app.pinned.contains(&e.name))
+                    .is_some_and(|e| app.is_pinned(e))
                 {
                     "désépingle"
                 } else {
