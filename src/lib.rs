@@ -50,6 +50,9 @@ pub fn sources(cfg: &Config) -> Vec<Box<dyn source::Source>> {
             cfg.sources.docker_config.podman_socket.clone(),
         )));
     }
+    if cfg.sources.process {
+        out.push(Box::new(source::process::ProcessSource::default()));
+    }
     out
 }
 
@@ -164,6 +167,9 @@ pub async fn run(
         if pool.len() < MAX_LOG_READS {
             for idx in app.rows() {
                 let entity = &app.entities[idx];
+                if entity.kind == source::Kind::Process {
+                    continue;
+                }
                 if want.as_deref() == Some(entity.unit.as_str())
                     || reading.contains(&entity.unit)
                     || app.card_logs.contains_key(&entity.unit)

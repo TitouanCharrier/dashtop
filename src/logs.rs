@@ -110,6 +110,7 @@ pub async fn fetch(cfg: &Config, entity: &Entity) -> Result<Vec<String>, String>
                 entity.source
             )),
         },
+        Kind::Process => Err("logs des processus non disponibles".into()),
     }
 }
 

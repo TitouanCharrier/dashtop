@@ -10,7 +10,7 @@ expression: render(&app)
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭ cartes ──────────────────────────────────────────────────────────────────────────────────────────╮
 │aucune carte épinglée                                                                             │
-│/  rechercher puis Entrée : épingle le service ou le container                                    │
+│/  rechercher puis Entrée : épingle le service, le container ou le processus                      │
 │d  vider l'écran · ? aide                                                                         │
 │                                                                                                  │
 │                                                                                                  │

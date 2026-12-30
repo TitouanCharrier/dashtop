@@ -23,7 +23,7 @@ fn le_json_sort_sur_stdout_et_sort_sans_terminal() {
     // Ce qu'un script cherche : l'instant, les entités, l'état de chaque source, l'hôte.
     assert!(v["published"].as_u64().unwrap() > 1_700_000_000, "{v}");
     assert!(v["entities"].is_array(), "{v}");
-    assert_eq!(v["sources"].as_array().unwrap().len(), 3, "{v}");
+    assert_eq!(v["sources"].as_array().unwrap().len(), 4, "{v}");
     assert!(v["host"]["mem"]["total"].as_u64().unwrap() > 0, "{v}");
     // `taken` est une horloge monotone : il ne sort pas dans le JSON.
     assert!(v.get("taken").is_none(), "{v}");

@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::host;
-use crate::source::{sort_entities, Entity, Snapshot, SortKey, Source, SourceStatus};
+use crate::source::{sort_entities, Entity, Kind, Snapshot, SortKey, Source, SourceStatus};
 use sysinfo::{Disks, System};
 
 const SOURCE_TIMEOUT: Duration = Duration::from_millis(900);
@@ -48,7 +48,7 @@ impl CpuRates {
 /// qui seront ensuite exclues par `limit`.
 fn update_cpu_delta(entities: &mut [Entity], rates: &mut CpuRates, now: Instant) {
     for e in entities.iter_mut() {
-        if e.cpu_usage_usec > 0 {
+        if e.cpu_usage_usec > 0 || e.kind == Kind::Process {
             e.cpu_pct = rates.percent(&e.unit, e.cpu_usage_usec, now).unwrap_or(0.0);
         }
     }
@@ -282,6 +282,25 @@ mod tests {
             two.percent("a", 1_000_000, t0 + Duration::from_secs(1)),
             Some(100.0)
         );
+    }
+
+    #[test]
+    fn processus_avec_compteur_nul_a_un_delta() {
+        let mut first = entity("42:19", 0);
+        first.kind = Kind::Process;
+        let mut rates = CpuRates::new(1);
+        let t0 = Instant::now();
+        apply_cpu_delta(std::slice::from_mut(&mut first), &mut rates, t0);
+        assert_eq!(first.cpu_pct, 0.0);
+
+        let mut second = entity("42:19", 1_000_000);
+        second.kind = Kind::Process;
+        apply_cpu_delta(
+            std::slice::from_mut(&mut second),
+            &mut rates,
+            t0 + Duration::from_secs(1),
+        );
+        assert_eq!(second.cpu_pct, 100.0);
     }
 
     #[test]

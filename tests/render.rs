@@ -365,7 +365,7 @@ async fn les_vraies_sources_traversent_le_collecteur() {
         .expect("les sources doivent rendre la main")
         .expect("un snapshot");
     handle.abort();
-    assert_eq!(snap.sources.len(), 3, "{:?}", snap.sources);
+    assert_eq!(snap.sources.len(), 4, "{:?}", snap.sources);
 
     let mut app = App::start(&cfg, dashtop::logs::probe().await);
     app.apply(snap);
@@ -632,4 +632,73 @@ fn la_recherche_epingle_puis_la_carte_affiche_les_logs() {
     k!(KeyCode::Char('d'));
     assert!(app.pinned.is_empty(), "d désépingle tout");
     assert!(screen(&app, 120, 40).contains("aucune carte épinglée"));
+}
+
+fn process() -> Entity {
+    Entity {
+        kind: Kind::Process,
+        name: "worker --serve [42]".into(),
+        unit: "42:19".into(),
+        status: Status::Running,
+        cpu_pct: 12.5,
+        cpu_usage_usec: 230_000,
+        mem_bytes: 25 * 1024,
+        net_bytes: None,
+        write_bytes: None,
+        uptime: None,
+        restarts: 0,
+        exit: None,
+        pids: 1,
+        labels: vec![],
+        source: "process",
+    }
+}
+
+#[test]
+fn la_recherche_epingle_un_processus_puis_sa_carte() {
+    let (tick_tx, _tick_rx) = tokio::sync::mpsc::channel(4);
+    let mut app = App::new();
+    app.apply(Snapshot {
+        entities: vec![process()],
+        sources: vec![("process", SourceStatus::Ready)],
+        ..Default::default()
+    });
+    macro_rules! k {
+        ($c:expr) => {
+            dashtop::handle_key(&mut app, $c, KeyModifiers::NONE, &tick_tx)
+        };
+    }
+
+    app.open_picker();
+    let zone = screen(&app, 120, 40);
+    for expected in [
+        "worker --serve [42]",
+        "process",
+        "Running",
+        "12.5% cpu",
+        "ram 25.0Ki",
+    ] {
+        assert!(zone.contains(expected), "{expected} : {zone}");
+    }
+
+    k!(KeyCode::Enter);
+    assert_eq!(app.pinned, ["process:42:19"]);
+    assert!(app.logs_open.is_none(), "aucune lecture de logs pour un processus");
+
+    k!(KeyCode::Esc);
+    let carte = screen(&app, 120, 40);
+    for expected in [
+        "worker --serve [42]",
+        "process",
+        "Running",
+        "cpu",
+        "ram 25.0Ki",
+        "logs des processus désactivés",
+    ] {
+        assert!(carte.contains(expected), "{expected} : {carte}");
+    }
+
+    k!(KeyCode::Enter);
+    assert!(app.detail);
+    assert!(screen(&app, 120, 40).contains("logs des processus désactivés"));
 }

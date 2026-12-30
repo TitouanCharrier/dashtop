@@ -19,7 +19,7 @@ use ratatui::{
 
 use crate::app::App;
 use crate::host::Host;
-use crate::source::{Entity, SourceStatus, Status};
+use crate::source::{Entity, Kind, SourceStatus, Status};
 use crate::ui::theme::Theme;
 
 pub fn render(frame: &mut Frame, app: &App) {
@@ -213,6 +213,10 @@ fn degradations(app: &App) -> Vec<(Color, String)> {
                 app.theme.bad,
                 format!("pas de D-Bus/systemd : {r} — la liste des containers suffit"),
             )),
+            SourceStatus::Unavailable(r) if name == "process" => out.push((
+                app.theme.bad,
+                format!("processus /proc illisible : {r}"),
+            )),
             SourceStatus::Unavailable(r) if permission(r) => out.push((
                 app.theme.bad,
                 format!("{name}.sock non lisible : permission denied — groupe {name}"),
@@ -291,7 +295,7 @@ fn render_home(frame: &mut Frame, area: Rect, app: &App) {
                     Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
                 )),
                 Line::from(Span::styled(
-                    "/  rechercher puis Entrée : épingle le service ou le container",
+                    "/  rechercher puis Entrée : épingle le service, le container ou le processus",
                     Style::default().fg(t.ink),
                 )),
                 Line::from(Span::styled(
@@ -567,6 +571,16 @@ fn render_rule(frame: &mut Frame, area: Rect, t: &Theme) {
 fn render_card_logs(frame: &mut Frame, logs: Rect, app: &App, e: &Entity) {
     let t = &app.theme;
     let logs = inset_x(logs);
+    if e.kind == Kind::Process {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "logs des processus désactivés",
+                Style::default().fg(t.muted),
+            ))),
+            logs,
+        );
+        return;
+    }
     let unit = e.unit.as_str();
     let shown: Vec<Line> = match app.card_logs.get(unit) {
         Some(lines) if !lines.is_empty() => lines
@@ -695,9 +709,9 @@ fn popup(frame: &mut Frame, area: Rect, width: u16, height: u16) -> Rect {
     inner
 }
 
-/// Zone de recherche-épinglage (`/`) : tous les services et containers de la machine, dans l'ordre
-/// gelé à l'ouverture, filtre tapé. `Entrée` épingle la ligne courante (`*` = déjà épinglé), `Échap`
-/// ferme.
+/// Zone de recherche-épinglage (`/`) : tous les services, containers et processus de la machine,
+/// dans l'ordre gelé à l'ouverture, filtre tapé. `Entrée` épingle la ligne courante (`*` = déjà
+/// épinglé), `Échap` ferme.
 fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     let inner = popup(
@@ -732,6 +746,10 @@ fn render_picker(frame: &mut Frame, area: Rect, app: &App) {
                 Span::styled(
                     format!("{:<9}", format!("{:?}", e.status)),
                     Style::default().fg(status_color(t, e.status)),
+                ),
+                Span::styled(
+                    format!("{:<10}", format!("ram {}", fmt_bytes(e.mem_bytes))),
+                    Style::default().fg(t.ink),
                 ),
                 Span::styled(
                     format!("{:>5.1}% cpu", e.cpu_pct),
@@ -799,6 +817,16 @@ fn status_cell(e: &Entity) -> String {
 /// `n`/`N`). Jamais muet : « chargement … » ou la raison de l'échec.
 fn render_logs(frame: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
+    if app.current().is_some_and(|e| e.kind == Kind::Process) {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "logs des processus désactivés",
+                Style::default().fg(t.muted),
+            ))),
+            area,
+        );
+        return;
+    }
     let unit = app.logs_open.as_deref().unwrap_or("");
     let name = app
         .entities

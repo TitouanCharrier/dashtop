@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::host::Host;
 pub use crate::source::Snapshot;
-use crate::source::{sort_entities, Entity, SourceStatus};
+use crate::source::{sort_entities, Entity, Kind, SourceStatus};
 use crate::ui::theme::{self, Theme};
 
 pub const SERIES_LEN: usize = 300;
@@ -400,9 +400,11 @@ impl App {
     }
 
     /// La zone de logs lit la carte sélectionnée, sans touche de plus. La lecture est lancée par
-    /// la boucle sur `logs_open`, jamais ici.
+    /// la boucle sur `logs_open`, jamais ici. Les processus n'ouvrent pas de lecture de logs.
     fn sync_logs(&mut self) {
-        let unit = self.current().map(|e| e.unit.clone());
+        let unit = self
+            .current()
+            .and_then(|e| (e.kind != Kind::Process).then(|| e.unit.clone()));
         if self.logs_open != unit {
             self.logs_open = unit.clone();
             // Ce que la carte a déjà lu sert en attendant la lecture fraîche.

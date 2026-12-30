@@ -29,6 +29,7 @@ fn entity(kind: Kind, name: &str, status: Status) -> Entity {
         source: match kind {
             Kind::Service => "systemd",
             Kind::Container => "docker",
+            Kind::Process => "process",
         },
     }
 }

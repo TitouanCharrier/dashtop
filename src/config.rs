@@ -46,8 +46,8 @@ fn default_theme() -> String {
     "catppuccin-mocha".into()
 }
 const fn default_limit() -> usize {
-    // Assez haut pour la liste complète d'un desktop (services + containers) : sous ce seuil, une
-    // source à beaucoup d'entités évince l'autre du rendu, trié par CPU.
+    // Assez haut pour la liste complète d'un desktop (services, containers + processus) : sous ce
+    // seuil, une source à beaucoup d'entités évince l'autre du rendu, trié par CPU.
     200
 }
 
@@ -99,6 +99,9 @@ pub struct Sources {
     /// absent il s'affiche en dégradation avec la commande qui l'allume.
     #[serde(default = "yes")]
     pub podman: bool,
+    /// Processus Linux via `/proc`, activé par défaut.
+    #[serde(default = "yes")]
+    pub process: bool,
     #[serde(default)]
     pub docker_config: DockerConfig,
 }
@@ -113,6 +116,7 @@ impl Default for Sources {
             systemd: true,
             docker: true,
             podman: true,
+            process: true,
             docker_config: DockerConfig::default(),
         }
     }
@@ -234,14 +238,17 @@ pub fn load(cli: &Cli) -> Config {
         SourceSelector::Systemd => {
             cfg.sources.docker = false;
             cfg.sources.podman = false;
+            cfg.sources.process = false;
         }
         SourceSelector::Docker => {
             cfg.sources.systemd = false;
             cfg.sources.podman = false;
+            cfg.sources.process = false;
         }
         SourceSelector::Podman => {
             cfg.sources.systemd = false;
             cfg.sources.docker = false;
+            cfg.sources.process = false;
         }
     }
     cfg
@@ -300,7 +307,7 @@ mod tests {
         assert_eq!(cfg.theme, d.theme);
         assert_eq!(cfg.limit, d.limit);
         assert_eq!(cfg.sort, SortKey::Cpu);
-        assert!(cfg.sources.systemd && cfg.sources.docker);
+        assert!(cfg.sources.systemd && cfg.sources.docker && cfg.sources.process);
     }
 
     #[test]
@@ -390,6 +397,7 @@ podman_socket = "/run/user/1000/podman/podman.sock"
         assert!(cfg.sources.podman);
         assert!(!cfg.sources.docker, "--source podman éteint Docker");
         assert!(!cfg.sources.systemd, "--source podman éteint systemd");
+        assert!(!cfg.sources.process, "--source podman éteint aussi les processus");
 
         let cli = Cli {
             sources: SourceSelector::Docker,
@@ -398,6 +406,7 @@ podman_socket = "/run/user/1000/podman/podman.sock"
         let cfg = load(&cli);
         assert!(cfg.sources.docker);
         assert!(!cfg.sources.podman, "--source docker éteint Podman");
+        assert!(!cfg.sources.process, "--source docker éteint aussi les processus");
     }
 
     #[test]
@@ -457,6 +466,7 @@ bad = "00ff00"
         assert!(cfg.sources.systemd);
         assert!(!cfg.sources.docker);
         assert!(!cfg.sources.podman, "--source systemd éteint aussi Podman");
+        assert!(!cfg.sources.process, "--source systemd éteint aussi les processus");
     }
 
     #[test]

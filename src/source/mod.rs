@@ -10,12 +10,14 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 pub mod docker;
+pub mod process;
 pub mod systemd;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Kind {
     Service,
     Container,
+    Process,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]

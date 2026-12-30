@@ -14,7 +14,7 @@ use tracing_subscriber::EnvFilter;
 #[derive(Debug, Parser)]
 #[command(
     name = "dashtop",
-    about = "Dashboard TUI des services et containers du serveur"
+    about = "Dashboard TUI des services, containers et processus du serveur"
 )]
 struct Args {
     /// Chemin du fichier de configuration (défaut : $XDG_CONFIG_HOME/dashtop/config.toml)
