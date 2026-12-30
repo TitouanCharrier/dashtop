@@ -1,8 +1,9 @@
 # dashtop
 
-Dashboard TUI, en lecture seule, des **services systemd** et des **containers Docker/Podman** d'un
-serveur : CPU, RAM, uptime, redémarrages, incidents (code de sortie, OOM), logs à la demande.
-Inspiré de btop/bashtop, pensé pour un serveur headless. Spec : [`Architecture.md`](Architecture.md).
+Dashboard TUI, en lecture seule, des **services systemd**, des **containers Docker/Podman** et des
+**processus Linux** d'un serveur : CPU, RAM, état, uptime, redémarrages, incidents et logs à la
+demande. Les processus sont épinglables, sans logs. Inspiré de btop/bashtop, pensé pour un serveur
+headless. Spec : [`Architecture.md`](Architecture.md).
 
 ```
 dashtop            # l'écran
@@ -85,13 +86,14 @@ bad = "f38ba8"                  # base08
 systemd = true
 docker = true
 podman = true                 # collecté par défaut ; source affichée « podman »
+process = true                # processus Linux via /proc, activé par défaut
 [sources.docker_config]
 socket = "/var/run/docker.sock"
 podman_socket = "/run/user/1000/podman/podman.sock"   # rootless ; /run/podman/podman.sock en rootful
 ```
 
-CLI devant la config : `--config`, `--theme`, `--interval`, `--source systemd|docker|podman`,
-`--json`.
+CLI devant la config : `--config`, `--theme`, `--interval`, `--source systemd|docker|podman`, `--json`.
+Ces sélecteurs désactivent aussi `process` ; `process = false` dans `[sources]` retire `/proc`.
 Journal de dashtop : `$XDG_STATE_HOME/dashtop/dashtop.log`.
 
 ## Clés
@@ -115,11 +117,12 @@ largeur, pas côte à côte à la moitié. Ce qui ne tient pas est sur la page s
 carte sélectionnée (`↑↓` pour la changer, `g`/`G` première et dernière), et le bas de l'écran l'annonce
 (`page 1/2 · 6 cartes sur 8`).
 
-`/` ouvre la zone de recherche avec tous les services et containers
+`/` ouvre la zone de recherche avec tous les services, containers et processus
 de la machine, le filtre se tape directement, `Entrée` épingle la ligne courante (`*` = déjà épinglé),
 `Échap` referme. Les lignes de la recherche sont prises du tri **au moment du `/`** et ne bougent pas
 tant que la zone est ouverte : les échantillons suivants changent les valeurs à l'écran, pas les
-positions sous le curseur. Aucune limite sur le nombre de cartes épinglées, `d` vide l'écran.
+positions sous le curseur. Les lignes affichent le nom (commande et PID pour un processus), l'état,
+le CPU et la RAM. Aucune limite sur le nombre de cartes épinglées, `d` vide l'écran.
 
 Le nom des services s'affiche **sans son extension** : `nginx`, pas `nginx.service` (les deux
 sources sont affichées côte à côte, `nginx · systemd` et `nginx · docker` ne se confondent pas ; la
@@ -165,7 +168,8 @@ lit pas. Le réseau des containers vient de l'API Docker/Podman : il manque quan
 compteur que la source ne mesure pas garde **sa rangée de graphe en place, grise**, marquée
 `non mesuré` : jamais des points à 0, et jamais une carte qui change de hauteur selon l'entité. Les logs de **toutes** les cartes épinglées se lisent à l'ouverture, la carte sélectionnée en
 premier (4 lectures de journal en parallèle maximum) ; il n'y a pas à passer sur chaque carte. Les
-lignes sont encadrées d'une case de marge de chaque côté, comme les graphes.
+lignes sont encadrées d'une case de marge de chaque côté, comme les graphes. Les cartes de processus
+affichent CPU/RAM et l'état, mais leurs logs sont désactivés et aucune lecture n'est lancée.
 
 ## NixOS
 
@@ -269,6 +273,9 @@ de chaque source absente). `dashtop` n'ouvre pas de terminal dans ce mode.
   ce qui demande `XDG_RUNTIME_DIR`, donc de tourner dans la session de l'utilisateur.
 - Fenêtres bornées par conception : événements Docker sur 60 s (20 max). Un crash vu il y a plus
   longtemps ne s'affiche pas.
+- **Processus Linux** : la source `/proc` utilise `USER_HZ = 100` pour les ticks. Son coût de
+  collecte n'a pas été mesuré sur un parc réel ; un PID illisible ou sans `VmRSS` est omis et la
+  source est marquée `Degraded` plutôt que d'inventer une valeur. Les logs de processus sont désactivés.
 - cgroup v1 : RAM/CPU du seul processus principal (repli `/proc`), pas la somme de la cgroup.
 - Pas de Kubernetes, pas de GPU, pas de souris, pas d'historique persistant : voir « Hors scope ».
 

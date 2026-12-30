@@ -1,8 +1,9 @@
 # dashtop — architecture
 
-Dashboard TUI (Rust / ratatui) donnant une vue globale de l'état des **services systemd** et des
-**containers Docker/Podman** d'un serveur : RAM, CPU, uptime, redémarrages, logs de crash.
-Look de type btop/bashtop, thèmes chargeables, **lecture seule**.
+Dashboard TUI (Rust / ratatui) donnant une vue globale de l'état des **services systemd**, des
+**containers Docker/Podman** et des **processus Linux** d'un serveur : CPU, RAM, état, uptime,
+redémarrages et logs de crash. Look de type btop/bashtop, thèmes chargeables, **lecture seule**.
+Les processus sont listés et épinglables, mais leurs logs sont désactivés.
 
 ## Principes (non négociables)
 
@@ -21,7 +22,7 @@ Look de type btop/bashtop, thèmes chargeables, **lecture seule**.
 ## Modèle de données
 
 ```rust
-pub enum Kind { Service, Container }
+pub enum Kind { Service, Container, Process }
 
 pub enum Status { Failed, Starting, Running, Exited, Unknown }   // ordre = rang du tri par statut
 
@@ -41,7 +42,7 @@ pub struct Entity {
     pub exit: Option<ExitInfo>,       // code, oom_killed, fin (RFC 3339 brut)
     pub pids: u32,
     pub labels: Vec<String>,          // image, type=service, stack…
-    pub source: &'static str,         // "systemd" | "docker" | "podman"
+    pub source: &'static str,         // "systemd" | "docker" | "podman" | "process"
 }
 
 pub enum SourceStatus {
@@ -61,13 +62,13 @@ pub trait Source: Send + Sync {
 
 ## Sources et obtention de chaque information
 
-| Donnée | Systemd | Docker / Podman |
-|---|---|---|
-| Existence, état, uptime, restarts, code de sortie | D-Bus (`zbus`) : `ListUnits` (état, description) puis `GetAll` par unité (`Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp`, `ControlGroup`) | `bollard` `/containers/json`, `inspect` → `State.Status/ExitCode/OOMKilled/StartedAt/FinishedAt` |
-| RAM / CPU | **cgroup v2** à `ControlGroup` : `memory.current`, `cpu.stat` (`usage_usec`), `pids.current` ; aucun repli deviné/PID si le chemin est absent | cgroup du PID via `/proc/<pid>/cgroup`, candidats Docker/Podman seulement en repli ; `stats` de l'API |
-| Logs | `journalctl -u <unit> -n 200 -o json --no-pager` (subprocess, à la demande) | `container_logs` (`tail`, `since`, `timestamps`) |
-| Code de sortie / OOM | `Result` + `ExecMainStatus` + `NRestarts` | `State.ExitCode` / `OOMKilled` |
-| Événements (crash live) | — | flux `events` de l'API (branché, borné) |
+| Donnée | Systemd | Docker / Podman | Processus Linux |
+|---|---|---|---|
+| Existence, état, uptime, restarts, code de sortie | D-Bus (`zbus`) : `ListUnits` (état, description) puis `GetAll` par unité (`Result`, `ExecMainStatus`, `NRestarts`, `MainPID`, `ActiveEnterTimestamp`, `ControlGroup`) | `bollard` `/containers/json`, `inspect` → `State.Status/ExitCode/OOMKilled/StartedAt/FinishedAt` | `/proc/<pid>/stat` : état, `starttime`, `utime`, `stime` |
+| RAM / CPU | **cgroup v2** à `ControlGroup` : `memory.current`, `cpu.stat` (`usage_usec`), `pids.current` ; aucun repli deviné/PID si le chemin est absent | cgroup du PID via `/proc/<pid>/cgroup`, candidats Docker/Podman seulement en repli ; `stats` de l'API | `/proc/<pid>/status` (`VmRSS`) et compteurs CPU de `stat` |
+| Logs | `journalctl -u <unit> -n 200 -o json --no-pager` (subprocess, à la demande) | `container_logs` (`tail`, `since`, `timestamps`) | désactivés : aucune lecture, message explicite sur la carte |
+| Code de sortie / OOM | `Result` + `ExecMainStatus` + `NRestarts` | `State.ExitCode` / `OOMKilled` | — |
+| Événements (crash live) | — | flux `events` de l'API (branché, borné) | — |
 
 - **cgroup v2 = la voie principale** : un walker de fichiers donne RAM/CPU des services et des
   containers. Systemd utilise le chemin `ControlGroup` fourni par D-Bus ; sans lui, aucune
@@ -83,12 +84,13 @@ pub trait Source: Send + Sync {
 - % CPU = delta : les compteurs (cgroup `usage_usec`, API Docker) sont **cumulatifs**. Le collecteur
   conserve l'échantillon N-1 par source et calcule `Δusage_usec / Δtemps_wall` rapporté au nombre
   de cœurs **avant** la limite. Un timeout réutilise le dernier échantillon, y compris son dernier
-  pourcentage. Jamais dans le code de rendu.
+  pourcentage. Jamais dans le code de rendu. Les processus utilisent `utime + stime` de `/proc`, y
+  compris lorsque le compteur cumulatif vaut zéro.
 - Logs jamais lus par frame : un subprocess unique pour la carte sélectionnée, tué quand la carte
   change (`kill_on_drop`, `JoinHandle::abort` quand la zone se ferme). Les autres cartes épinglées
   sont lues en arrière-plan, 4 tâches à la fois ; une clé reste en vol jusqu'à la réception du
   résultat pour éviter les lectures dupliquées. Le rendu ne fait que lire ce que le pool a déjà
-  rapporté.
+  rapporté. Les processus n'ouvrent aucune lecture de logs.
 - Flux `events` Docker : fenêtre finie de 60 s, 20 événements max, filtres `die`/`oom`/`kill`.
   Un container supprimé réapparaît sur sa carte avec son code de sortie.
 
@@ -151,7 +153,7 @@ tokio::main
   après, sans borne sur le nombre de cartes : ce qui ne tient pas est sur la page suivante, la page
   suit la carte sélectionnée, `g`/`G` première et dernière), dans l'ordre d'épinglage. `/` ouvre la zone
   de recherche :
-  tous les services et containers de la machine, dans l'ordre du tri **gelé à l'ouverture** (les
+  tous les services, containers et processus de la machine, dans l'ordre du tri **gelé à l'ouverture** (les
   échantillons suivants ne déplacent pas les lignes sous le curseur), filtre tapé, flèches, `Entrée`
   épingle ou désépingle, `Échap` ferme. `d` vide l'écran. Les épinglages utilisent la clé stable
   `source:unité` et sont persistés dans `layout.toml` ; les anciennes entrées par nom/unité sont
@@ -167,7 +169,8 @@ tokio::main
   service, `warn` en démarrage, `bad` arrêté/sorti/`failed` ; le titre porte la même. CPU % + RAM + pids, trois
   graphes braille (CPU, réseau, écriture disque) et zone de logs, chacun encadré d'une case de marge de chaque côté.
   La carte sélectionnée est celle que la boucle lit en priorité ; les autres cartes épinglées sont
-  lues une fois en arrière-plan (4 à la fois) et gardent leurs lignes.
+  lues une fois en arrière-plan (4 à la fois) et gardent leurs lignes. Les cartes de processus
+  affichent CPU/RAM et l'état, mais leurs logs sont désactivés.
 - **Série par entité** : `[cpu %, RAM, réseau B/s, écriture B/s]`, anneau de 300 points ; les
   octets/s sont la delta des compteurs cumulatifs sur l'écart entre deux échantillons, 0 tant que la
   source n'a pas de compteur.
@@ -196,6 +199,7 @@ icons = false                 # glyphes Nerd Font dans l'en-tête ; repli ASCII 
 systemd = true
 docker = true
 podman = true
+process = true
 [sources.docker_config]
 socket = "/run/docker.sock"   # podman : idem, API compatible
 podman_socket = "/run/podman/podman.sock"
@@ -215,6 +219,8 @@ passe devant la config. Dégradé : teinte interpolée sur le chemin court du ce
 (`ramp`), 3 paliers ANSI sans truecolor.
 
 CLI : `--config`, `--theme`, `--interval`, `--source systemd|docker|podman`, `--json`.
+Les sélecteurs `systemd`, `docker` et `podman` désactivent aussi `process` ; `process = false`
+dans `[sources]` retire la source `/proc`.
 `--json` = un échantillon du collecteur sur stdout, une ligne, puis sortie (pas de terminal) :
 `published` (époque Unix), `host`, `entities`, `sources`. `Snapshot.taken` est une
 horloge monotone, il ne sort pas du JSON.
@@ -227,6 +233,7 @@ horloge monotone, il ne sort pas du JSON.
 | `GetAll` refusé sur les unités | services affichés sans uptime ni code de sortie, `Degraded: propriétés unités : …` |
 | `docker.sock` absent | `Unavailable: socket introuvable` |
 | `docker.sock` non lisible | `Unavailable: permission denied — groupe docker` |
+| `/proc` absent ou illisible | source `process` en `Unavailable` ou `Degraded`, raison affichée |
 | cgroup v1 | `Degraded: statistiques non lues` ; pas de repli systemd deviné/PID |
 | Journal système illisible | zone de logs vide + `journalctl : accès refusé` |
 | `journalctl` absent (non-systemd) | `Logs indisponibles sur cet hôte` |
@@ -246,6 +253,7 @@ src/logs.rs        journalctl en chemins absolus, sortie bornée / bollard logs 
 src/source/mod.rs  trait Source, SourceStatus, fusion
 src/source/systemd.rs   zbus : `ListUnits` + `Properties.GetAll`
 src/source/docker.rs    bollard : list, inspect, stats, logs, events
+src/source/process.rs   lecture bornée de /proc/<pid> (stat, status, cmdline)
 src/ui/mod.rs      render(frame, &App) : header (système + processus dashtop), cartes, logs, recherche
 src/ui/graph.rs    aires braille + dégradé par rangée (couleur par cellule)
 src/ui/theme.rs    palettes de bashtop + `[themes]` -> Style (`ramp` = dégradé par la teinte)
@@ -267,7 +275,7 @@ Pas de plugin system, pas de DB, pas de telemetry.
 ## Tests
 
 - Parsers sur fixtures : arbre cgroup simulé, JSON `containers/json` et `inspect` figés dans
-  `tests/fixtures/`.
+  `tests/fixtures/`, fixtures `/proc` pour les processus.
 - `insta` pour le rendu (un snapshot par état : vide / plein / dégradé, cartes puis logs agrandis).
 - Calcul du % CPU : test de delta avec deux échantillons Known → valeur attendue.
 - Tests d'intégration Docker derrière `#[ignore]` (nécessitent un daemon réel).
@@ -316,4 +324,7 @@ config, support complet cgroup v1, base de stockage historique.
 - **cgroup v1** : les statistiques systemd ne sont pas devinées ; le statut est dégradé. Les
   candidats Docker/Podman restent des heuristiques non validées sur parc réel, seulement si
   `/proc/<pid>/cgroup` est indisponible.
+- **Processus** : `USER_HZ = 100` est une hypothèse codée en dur pour les ticks de `/proc`.
+  Le coût de la collecte `/proc` n'a pas été mesuré sur un parc réel ; un PID illisible ou sans
+  `VmRSS` est omis et la source est marquée `Degraded` plutôt que d'inventer une valeur.
 - **GPU** : hors périmètre « pur Rust », dépend de la config de l'hôte.

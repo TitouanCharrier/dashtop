@@ -1,7 +1,7 @@
 # Audit de dashtop — correctifs revérifiés
 
-Audit initial du 29/12/2026 sur le commit `780e4dd`. Correctifs appliqués le 30/12/2026 dans
-l'arbre de travail (`HEAD cedfffb`, modifications non commitées).
+Audit initial du 29/12/2026 sur le commit `780e4dd`. Correctifs appliqués et commités le 30/12/2026.
+Le chantier processus suivant part de `f7ec81c` ; le code et les tests sont commités dans `2284091`.
 
 Périmètre : relecture statique du code Rust, des tests, de la configuration et de la
 documentation, puis exécution de la suite de tests. Aucun daemon Docker/Podman ou systemd réel,
@@ -22,10 +22,28 @@ exclure du rendu une carte épinglée, et les séries, compteurs et logs conserv
 existante. Les chantiers de design « inspection avant limit » et « cache positions() » n'ont pas
 été entrepris.
 
+## Chantier processus — 30/12/2026
+
+- `Kind::Process` réutilise le modèle unique `Entity` (`src/source/mod.rs:20`). La source
+  `src/source/process.rs` lit `/proc/<pid>/stat`, `status` et `cmdline` sans dépendance nouvelle ;
+  l'identité stable est `pid:starttime`, et la clé d'épinglage est `process:pid:starttime`.
+- La source est activée par `[sources] process = true` et branchée dans `sources()`
+  (`src/lib.rs:53`). Le delta CPU est calculé avant la limite, y compris pour un compteur nul
+  (`src/collector.rs:49`).
+- La vue `/` affiche nom/commande, état, CPU et RAM, puis réutilise les cartes et les séries
+  existantes (`src/ui/mod.rs`). Les logs de processus sont désactivés : `logs_open` reste vide,
+  aucune lecture en arrière-plan n'est lancée et la carte affiche un message explicite.
+- Vérification de la suite complète : **187 tests réussis** (170 librairie, 1 JSON, 15 rendu,
+  1 snapshot). Un export JSON sur la machine courante a montré 7 processus et `process Ready` ;
+  cela ne valide pas un parc réel. Le coût de collecte `/proc` n'a pas été mesuré.
+- Limites : `USER_HZ = 100` est une hypothèse codée en dur. Un PID illisible ou sans `VmRSS` est
+  omis et la source est marquée `Degraded`, sans valeur inventée. Aucun terminal hostile, NFS,
+  daemon Docker/Podman/systemd réel ou permission `/proc` hostile n'a été validé.
+
 ## Vérifications effectuées
 
-- `cargo test --all-features` : **178 tests réussis, 0 échec** — 162 tests de librairie, 1 test
-  JSON, 14 tests de rendu et 1 test de snapshot.
+- Baseline avant le chantier processus : `cargo test --all-features` : **178 tests réussis,
+  0 échec** — 162 tests de librairie, 1 test JSON, 14 tests de rendu et 1 test de snapshot.
 - `git diff --check` : aucune erreur d'espace ou de fin de ligne.
 - `cargo fmt --check` et `cargo clippy` n'ont pas pu être exécutés : les sous-commandes sont
   absents de cet environnement.
